@@ -2786,7 +2786,7 @@ The empty value requests the one Claude names.")
                           (and detached (list "--detached"))
                           (oref obj value))))
 
-;;;###autoload
+;;;###autoload (autoload 'claude-code-spawn-menu "claude-code" nil t)
 (transient-define-prefix claude-code-spawn-menu ()
   "Create a new session for a project, with options."
   ["Arguments"
