@@ -369,7 +369,9 @@ EXECS collects the (BUFFER ARGS ENV PROGRAM) of every launch."
        (claude-code-tests--recording-launch ,execs ,@body))))
 
 (ert-deftest claude-code-mcp-test-spawn ()
-  "`spawn' launches an instance where its caller works and answers with its id."
+  "`spawn' launches an instance in its project and answers with its id.
+The project defaults to where the caller works, which a relative one is read
+against, and a directory inside a project starts at its root."
   (let ((execs '()))
     (claude-code-mcp-tests--with-caller caller "/home/test/proj" execs
       (cl-flet ((spawn (&rest arguments)
@@ -384,6 +386,20 @@ EXECS collects the (BUFFER ARGS ENV PROGRAM) of every launch."
           (should-not (member "--model" (nth 1 (launched))))
           (should (equal (buffer-local-value 'default-directory (car (launched)))
                          "/home/test/proj/")))
+        (dolist (project '("/home/test/other" "../other"))
+          (spawn (cons 'project project))
+          (should (equal (buffer-local-value 'default-directory (car (launched)))
+                         "/home/test/other/")))
+        ;; A missing directory is left for the launch to refuse.
+        (ert-with-temp-directory root
+          (setq root (file-truename root))
+          (make-directory (expand-file-name ".git" root))
+          (make-directory (expand-file-name "sub" root))
+          (pcase-dolist (`(,project ,dir) '(("sub" "") ("typo" "typo/")))
+            (spawn (cons 'project (expand-file-name project root)))
+            (should (equal (buffer-local-value 'default-directory
+                                               (car (launched)))
+                           (concat root dir)))))
         ;; The effort is not vetted, and the worktree is one argument whatever
         ;; it is called.
         (spawn '(prompt . "do the thing") '(name . "a long name") '(model . "opus")

@@ -9,7 +9,8 @@
 ;; The tools this server advertises:
 ;;
 ;;   * `eval' -- read and evaluate Elisp, return the printed result.
-;;   * `spawn' -- start another instance in the calling session's directory.
+;;   * `spawn' -- start another instance, by default in the calling session's
+;;     directory.
 ;;
 ;; SECURITY.  This server executes arbitrary Elisp for every process that can
 ;; reach the Emacs server.
@@ -153,10 +154,19 @@ with (window-buffer (selected-window))."
                    :description "A single Emacs Lisp form"))
  :handler #'claude-code--mcp-tool-eval)
 
-(defun claude-code--mcp-tool-spawn (prompt name model effort worktree)
-  "Spawn an instance in the caller's directory; return its session id.
-PROMPT, NAME, MODEL, EFFORT and WORKTREE are `claude-code-spawn' options."
-  (car (claude-code-spawn claude-code--mcp-session-cwd
+(defun claude-code--mcp-tool-spawn (prompt name model effort project worktree)
+  "Spawn an instance in PROJECT, else the caller's directory; return its id.
+PROJECT stands for the root of the project holding it, when it is a directory
+in one.  PROMPT, NAME, MODEL, EFFORT and WORKTREE are `claude-code-spawn'
+options."
+  (car (claude-code-spawn (if project
+                              ;; `project-current' would find the project of a
+                              ;; missing directory's parent.
+                              (if-let* (((file-directory-p project))
+                                        (found (project-current nil project)))
+                                  (project-root found)
+                                project)
+                            claude-code--mcp-session-cwd)
                           :prompt prompt :name name
                           :model model :effort effort
                           :worktree worktree)))
@@ -165,9 +175,10 @@ PROMPT, NAME, MODEL, EFFORT and WORKTREE are `claude-code-spawn' options."
  :name "spawn"
  :description
  "Spawn another Claude Code instance in the user's Emacs and return its session
-id.  It runs in the calling session's own directory, or in the git worktree
-named by the worktree argument.  The instance takes no window of its own: the
-user reaches it through the Emacs sessions view."
+id.  It runs in the calling session's own directory, or at the root of the
+project holding the project argument's directory, or in that project's git
+worktree named by the worktree argument.  The instance takes no window of its
+own: the user reaches it through the Emacs sessions view."
  :args (list (list :name "prompt" :type 'string :optional t
                    :description
                    "Initial prompt; without one the instance starts idle.")
@@ -180,13 +191,18 @@ user reaches it through the Emacs sessions view."
              (list :name "effort" :type 'string :optional t
                    :description
                    "Reasoning effort level: low, medium, high, xhigh or max.")
+             (list :name "project" :type 'string :optional t
+                   :description
+                   "Directory whose project the instance runs in, absolute or
+relative to the calling session's own directory.  A directory in no project is
+run in as given.")
              (list :name "worktree" :type 'string :optional t
                    :description
                    "Name of the git worktree to run the instance in.  A name
 that already exists runs the instance in that worktree, which may carry an
 earlier session's commits; any other name builds a fresh one, branched by
-default from origin's default branch rather than the caller's HEAD.  Use at
-most 64 letters, digits, dots, hyphens and underscores."))
+default from origin's default branch rather than the project's current HEAD.
+Use at most 64 letters, digits, dots, hyphens and underscores."))
  :handler #'claude-code--mcp-tool-spawn)
 
 
