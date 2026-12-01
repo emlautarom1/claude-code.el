@@ -167,8 +167,7 @@ PROMPT, NAME, MODEL, EFFORT and WORKTREE are `claude-code-spawn' options."
  "Spawn another Claude Code instance in the user's Emacs and return its session
 id.  It runs in the calling session's own directory, or in the git worktree
 named by the worktree argument.  The instance takes no window of its own: the
-user reaches it through the Emacs sessions view.  An id means the instance was
-launched, not that it survived startup."
+user reaches it through the Emacs sessions view."
  :args (list (list :name "prompt" :type 'string :optional t
                    :description
                    "Initial prompt; without one the instance starts idle.")
