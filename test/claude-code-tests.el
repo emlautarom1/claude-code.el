@@ -1115,7 +1115,8 @@ is on disk, and the root otherwise."
 
 (ert-deftest claude-code-test-launch-starts-only-a-runnable-instance ()
   "A launch runs the CLI behind its PID report, under dtach when detachable.
-A CLI or a dtach the host lacks refuses the launch before anything starts."
+A CLI or a dtach the host lacks refuses the launch before anything starts, and
+a terminal that fails to start leaves nothing behind."
   (claude-code-tests--with-executable bin "claude-code-tests-cli"
     (let* ((cli (expand-file-name "claude-code-tests-cli" bin))
            (dtach (expand-file-name "claude-code-tests-dtach" bin))
@@ -1149,6 +1150,10 @@ A CLI or a dtach the host lacks refuses the launch before anything starts."
                                 (claude-code-spawn "/r" :detachable t)
                                 :type 'user-error)))))
               (should-not raws)
+              (cl-letf (((symbol-function 'ghostel-exec)
+                         (lambda (&rest _) (user-error "No such directory"))))
+                (should-error (claude-code-spawn "/r" :detachable nil)
+                              :type 'user-error))
               (should-not (seq-difference (buffer-list) buffers))
               (should (hash-table-empty-p claude-code--managed))
               (let* ((id (car (claude-code-spawn "/r" :detachable nil)))

@@ -1148,7 +1148,8 @@ then `exec's PROGRAM under that PID."
 (defun claude-code--start-terminal (buffer command env &optional pid)
   "Run COMMAND as the terminal of an instance in BUFFER, with ENV set.
 ENV is a list of (NAME . VALUE) cells.  PID is the instance's when it is
-already known, and then no report of it is awaited."
+already known, and then no report of it is awaited.  BUFFER is killed when
+Ghostel fails to start the terminal."
   ;; Ahead of the spawn: Ghostel refuses a mode change once the terminal
   ;; process is live.
   (with-current-buffer buffer
@@ -1158,14 +1159,18 @@ already known, and then no report of it is awaited."
                   claude-code--pid pid)))
   ;; Set from the hook, in the instance's buffer, where `process-environment'
   ;; may be buffer-local.
-  (let ((env-hook (lambda () (claude-code--apply-env env))))
+  (let ((env-hook (lambda () (claude-code--apply-env env)))
+        (started nil))
     ;; The default value is the one Ghostel reads in the instance's own buffer.
     (set-default 'ghostel-pre-spawn-hook
                  (cons env-hook (default-value 'ghostel-pre-spawn-hook)))
     (unwind-protect
-        (ghostel-exec buffer (car command) (cdr command))
+        (progn
+          (ghostel-exec buffer (car command) (cdr command))
+          (setq started t))
       (set-default 'ghostel-pre-spawn-hook
-                   (delq env-hook (default-value 'ghostel-pre-spawn-hook)))))
+                   (delq env-hook (default-value 'ghostel-pre-spawn-hook)))
+      (unless started (kill-buffer buffer))))
   (claude-code--install-notifications buffer))
 
 (defun claude-code--launch (id project-root detachable &rest opts)
