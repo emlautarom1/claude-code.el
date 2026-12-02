@@ -1966,42 +1966,6 @@ refusals are reported after DONE, the verb for the targets acted on."
       (message "%s %d, refused %d: %s" done (length acted) (length refused)
                (string-join (nreverse refused) "; ")))))
 
-(defun claude-code--view-outdated-p ()
-  "Return non-nil when Emacs knows a remote view no longer shows its instances."
-  (when (file-remote-p claude-code--project)
-    (or (seq-some
-         (lambda (session)
-           (let ((buffer (claude-code-session-buffer session)))
-             (or (not (claude-code--session-process buffer))
-                 (not (eql (claude-code-session-pid session)
-                           (claude-code--instance-pid buffer)))
-                 (not (equal (and (claude-code-session-turn-end session)
-                                  (cons (claude-code-session-turn-end session)
-                                        (claude-code-session-turn-end-message
-                                         session)))
-                             (claude-code--record-turn-end
-                              (claude-code--root-record buffer)))))))
-         (seq-filter #'claude-code-session-alive-p
-                     (hash-table-values claude-code--session-table)))
-        (cl-loop for buffer being the hash-keys of claude-code--managed
-                 using (hash-values entry)
-                 thereis (and (claude-code--session-process buffer)
-                              (claude-code--under-root-p (plist-get entry :origin)
-                                                         claude-code--project)
-                              (not (gethash buffer
-                                            claude-code--session-table)))))))
-
-(defun claude-code--offer-refresh ()
-  "Offer to read an outdated view again instead of acting on it.
-Accepting refreshes the view and signals a `user-error' to abort the caller."
-  (when (and (claude-code--view-outdated-p)
-             (yes-or-no-p
-              (format "Sessions on %s changed since this view was read.  \
-Refresh instead? "
-                      (file-remote-p claude-code--project 'host))))
-    (claude-code--refresh-view)
-    (user-error "Refreshed the view; nothing was done")))
-
 (defun claude-code--instance-at-point ()
   "Return the alive session on the current line, or signal a `user-error'."
   (let* ((session (or (claude-code--session-at-point)
@@ -2233,7 +2197,6 @@ A dead session is resumed first."
   "Kill the processes of the marked running sessions, or of the one at point."
   (interactive nil claude-code-sessions-mode)
   (claude-code--ensure-sessions-mode)
-  (claude-code--offer-refresh)
   (let ((targets (claude-code--target-sessions 'alive 'external)))
     (if (null targets)
         (user-error "No running session selected")
@@ -2244,7 +2207,6 @@ A dead session is resumed first."
   "Delete the marked dead sessions, or the one at point."
   (interactive nil claude-code-sessions-mode)
   (claude-code--ensure-sessions-mode)
-  (claude-code--offer-refresh)
   (let ((targets (claude-code--target-sessions 'dead)))
     (if (null targets)
         (user-error "No dead session selected")

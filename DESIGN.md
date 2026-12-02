@@ -50,7 +50,7 @@ A local project's view follows events: its instances starting, changing status, 
 
 ### Remote projects
 
-A remote project is handled on its own host, under that host's config dir. Its view is read only when the user refreshes it or acts on its sessions, never in the background, so Emacs never stalls on a network read the user did not ask for. Between reads it is never patched with what Emacs learns locally, since an old read mixed with newer events could show a state that never existed. Instead, commands acting on it offer a refresh when Emacs knows it has changed.
+A remote project is handled on its own host, under that host's config dir. Its view is read only when the user refreshes it or acts on its sessions, never in the background, so Emacs never stalls on a network read the user did not ask for. Between reads it is never patched with what Emacs learns locally, since an old read mixed with newer events could show a state that never existed. Commands act on its rows as drawn, and those that start, end or delete a session read it again once they have acted.
 
 ### Worktrees
 
