@@ -561,7 +561,16 @@ one."
                             (funcall json (and path (concat root path)))
                             id)))
            (left (format "{\"type\":\"worktree-state\",\"worktreeSession\":null,\"sessionId\":\"%s\"}"
-                         id)))
+                         id))
+           ;; RET on its row in a view of ROOT, dead or drawn alive for an
+           ;; instance that has since exited.
+           (visit (lambda (stale)
+                    (claude-code-tests--in-view
+                      (setq claude-code--project root)
+                      (let ((row (claude-code-tests--find-session
+                                  (claude-code-project-sessions root) id)))
+                        (setf (claude-code-session-alive-p row) stale)
+                        (claude-code--visit-session row #'ignore))))))
       (unwind-protect
           (pcase-dolist
               (`(,label ,dir ,flag . ,lines)
@@ -589,14 +598,8 @@ one."
                 (dolist (line lines) (insert line "\n")))
               (clrhash claude-code--transcript-cache)
               (dolist (resume (list (lambda () (claude-code-resume root id))
-                                    ;; RET on its dead row in a view of ROOT.
-                                    (lambda ()
-                                      (claude-code-tests--in-view
-                                        (setq claude-code--project root)
-                                        (claude-code--visit-session
-                                         (claude-code-tests--find-session
-                                          (claude-code-project-sessions root) id)
-                                         #'ignore)))))
+                                    (lambda () (funcall visit nil))
+                                    (lambda () (funcall visit t))))
                 (claude-code-tests--with-registry
                   (let ((execs '()))
                     (should (member id (mapcar #'claude-code-session-id

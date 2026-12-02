@@ -2157,14 +2157,11 @@ The instance the row was drawn for is shown while it runs, even once it has
 moved onto another session."
   (let* ((drawn (claude-code-session-buffer session))
          (id (claude-code-session-id session))
-         (buffer (cond
-                  ((claude-code--session-process drawn) drawn)
-                  ((claude-code-session-alive-p session)
-                   (user-error "Session %s has left Emacs; press g to refresh"
-                               id))
-                  (t (claude-code--resume
-                      claude-code--project id
-                      (claude-code-session-worktree-binding session))))))
+         (buffer (if (claude-code--session-process drawn)
+                     drawn
+                   (claude-code--resume
+                    claude-code--project id
+                    (claude-code-session-worktree-binding session)))))
     (unless (and (eq buffer drawn)
                  (equal (plist-get (claude-code--instance-entry buffer) :session)
                         id))
