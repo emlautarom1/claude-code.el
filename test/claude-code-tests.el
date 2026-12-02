@@ -82,10 +82,6 @@ terminal process or program status record."
                      id))
             (hash-table-keys claude-code--managed)))
 
-(defun claude-code-tests--entry (id)
-  "Return the registry entry of the instance running session ID, or nil."
-  (gethash (claude-code-tests--instance id) claude-code--managed))
-
 (defmacro claude-code-tests--with-config (&rest body)
   "Run BODY with `claude-code-config-dir' a scratch directory holding sessions/."
   (declare (indent 0))
@@ -1118,21 +1114,18 @@ is on disk, and the root otherwise."
                 (should-not (member "--session-id" args))))))))))
 
 (ert-deftest claude-code-test-launch-starts-only-a-runnable-instance ()
-  "A launch runs the CLI behind its PID report, under dtach when detachable.
-A CLI or a dtach the host lacks refuses the launch before anything starts, and
-a terminal that fails to start leaves nothing behind."
+  "A launch runs the CLI behind its PID report.
+A CLI the host lacks refuses the launch before anything starts, and a terminal
+that fails to start leaves nothing behind."
   (claude-code-tests--with-executable bin "claude-code-tests-cli"
     (let* ((cli (expand-file-name "claude-code-tests-cli" bin))
-           (dtach (expand-file-name "claude-code-tests-dtach" bin))
            (wrapper (claude-code--reporting-command cli nil))
            (resolve (symbol-function 'claude-code--resolve-executable))
            (exec-path (list bin))
            (claude-code-cli "claude-code-tests-cli")
-           (claude-code-dtach "claude-code-tests-dtach")
            (buffers (buffer-list))
            (execs '())
            (raws '()))
-      (copy-file cli dtach)
       (claude-code-tests--with-registry
         (claude-code-tests--recording-launch execs
           (let ((recorded (symbol-function 'ghostel-exec)))
@@ -1145,47 +1138,17 @@ a terminal that fails to start leaves nothing behind."
                          (push (cons program args) raws)
                          (funcall recorded buffer program args))))
               (let ((claude-code-cli "claude-code-tests-none"))
-                (should-error (claude-code-spawn "/r" :detachable nil)
-                              :type 'user-error))
-              (let ((claude-code-dtach "claude-code-tests-none"))
-                (should (string-search
-                         "claude-code-detachable"
-                         (cadr (should-error
-                                (claude-code-spawn "/r" :detachable t)
-                                :type 'user-error)))))
+                (should-error (claude-code-spawn "/r") :type 'user-error))
               (should-not raws)
               (cl-letf (((symbol-function 'ghostel-exec)
                          (lambda (&rest _) (user-error "No such directory"))))
-                (should-error (claude-code-spawn "/r" :detachable nil)
-                              :type 'user-error))
+                (should-error (claude-code-spawn "/r") :type 'user-error))
               (should-not (seq-difference (buffer-list) buffers))
               (should (hash-table-empty-p claude-code--managed))
-              (let* ((id (car (claude-code-spawn "/r" :detachable nil)))
-                     (raw (car raws)))
+              (claude-code-spawn "/r")
+              (let ((raw (car raws)))
                 (should (eql (cl-search wrapper raw :test #'equal) 0))
-                (should-not (member dtach raw))
-                (should (member "--mcp-marker" raw))
-                (should-not (plist-get (claude-code-tests--entry id)
-                                       :detachable)))
-              (let* ((id (car (claude-code-spawn "/r" :detachable t)))
-                     (raw (car raws))
-                     (start (cl-search wrapper raw :test #'equal))
-                     (holding (seq-take raw start))
-                     (socket (seq-find (lambda (arg)
-                                         (string-match-p
-                                          claude-code-tests--uuid-re arg))
-                                       holding)))
-                (should (equal holding
-                               (claude-code--holding-command dtach socket nil)))
-                (should-not (equal socket id))
-                (should (member "--mcp-marker" raw))
-                (should (plist-get (claude-code-tests--entry id)
-                                   :detachable)))
-              (claude-code-tests--with-config
-                (claude-code-resume "/r" "resumed" :detachable t))
-              (should (member dtach (car raws)))
-              (should (plist-get (claude-code-tests--entry "resumed")
-                                 :detachable)))))))))
+                (should (member "--mcp-marker" raw))))))))))
 
 (ert-deftest claude-code-test-launch-hands-over-the-config-env ()
   "An instance runs in the config dir Emacs reads for its host.
@@ -1286,7 +1249,7 @@ a terminal that fails to start leaves nothing behind."
                 (claude-code-tests--recording-launch execs
                   (cl-letf (((symbol-function 'claude-code--resolve-executable)
                              real))
-                    (claude-code-spawn root :detachable nil)
+                    (claude-code-spawn root)
                     (should (equal (nth 3 (car execs)) cli))))))))))))
 
 (defun claude-code-tests--terminal (buffer)
@@ -1298,31 +1261,26 @@ a terminal that fails to start leaves nothing behind."
 
 (ert-deftest claude-code-test-an-instance-ends-with-its-terminal ()
   "An alive struct reaches its instance only while the terminal runs.
-Closing the buffer of a detachable instance that started announces that it runs
-on; any other abnormal end is reported with the terminal's last line."
+An abnormal end is reported with the terminal's last line."
   (let ((reported '()))
     (cl-letf (((symbol-function 'message)
                (lambda (fmt &rest args)
                  (push (apply #'format fmt args) reported))))
-      ;; (DETACHABLE PID EVENT RUNS-ON EXIT-REPORTED), with no EVENT for a
-      ;; buffer closed while its terminal runs.
-      (pcase-dolist (`(,detachable ,pid ,event ,runs-on ,exit-reported)
-                     '((t 77 nil t nil)
-                       (t 77 "exited abnormally with code 255\n" t nil)
-                       (t 77 "finished\n" nil nil)
-                       (t nil "exited abnormally with code 1\n" nil t)
-                       (nil 77 nil nil nil)
-                       (nil 77 "exited abnormally with code 1\n" nil t)
-                       (nil 77 "finished\n" nil nil)))
+      ;; (EVENT EXIT-REPORTED), with no EVENT for a buffer closed while its
+      ;; terminal runs.
+      (pcase-dolist (`(,event ,exit-reported)
+                     '((nil nil)
+                       ("exited abnormally with code 1\n" t)
+                       ("finished\n" nil)))
         (setq reported '())
-        (claude-code-tests--with-managed-buffer (buf pid)
+        (claude-code-tests--with-managed-buffer buf
           (let ((session (claude-code-session--create :id "i" :alive-p t
                                                       :buffer buf))
                 (name (buffer-name buf)))
-            (claude-code--register "i" buf "/r" nil detachable)
+            (claude-code--register "i" buf "/r" nil)
             (with-current-buffer buf
               (insert "starting\n\n"
-                      "claude-code: cannot hold instances in /x  \n\n"))
+                      "error: unknown option '--bogus'  \n\n"))
             (claude-code-tests--terminal buf)
             (should (eq (claude-code--buffer session) buf))
             ;; As Ghostel ends a terminal: the process is gone, then the exit
@@ -1335,368 +1293,45 @@ on; any other abnormal end is reported with the terminal's last line."
                 (run-hook-with-args 'ghostel-exit-functions buf event)))
             (kill-buffer buf)
             (should (hash-table-empty-p claude-code--managed))
-            (should (eq runs-on
-                        (and (seq-find (lambda (m) (string-search "runs on" m))
-                                       reported)
-                             t)))
             (should (eq exit-reported
                         (and (seq-find
                               (lambda (m)
                                 (and (string-search name m)
-                                     (string-search "cannot hold instances in /x"
-                                                    m)))
+                                     (string-search
+                                      "error: unknown option '--bogus'" m)))
                               reported)
                              t)))))))))
 
-(ert-deftest claude-code-test-kill-and-detach-a-detachable-instance ()
-  "A detachable instance is killed by signal and detached by closing its buffer.
-Once detached, its stale alive struct drives nothing.  Detaching refuses an
-instance that would die with its buffer, and an external session."
-  (let ((signals '())
-        (refused nil)
-        (driven '()))
-    (claude-code-tests--without-requiring '(ghostel)
-      (cl-letf (((symbol-function 'signal-process)
-                 (lambda (pid signal &optional host)
-                   (push (list pid signal host) signals)
-                   (if refused -1 0)))
-                ((symbol-function 'ghostel-paste-string)
-                 (lambda (s) (push s driven)))
-                ((symbol-function 'ghostel-send-key)
-                 (lambda (key &rest _) (push key driven)))
-                ((symbol-function 'ghostel-send-C-c)
-                 (lambda () (push 'C-c driven))))
-        (claude-code-tests--with-managed-buffer (buf 77)
-          (claude-code--register "d" buf "/ssh:box:/r" nil t)
-          (claude-code-tests--terminal buf)
-          (let ((session (claude-code-session--create :id "d" :alive-p t
-                                                      :buffer buf)))
-            (claude-code-kill session)
-            (should (equal signals '((77 SIGTERM "/ssh:box:"))))
-            (should (buffer-live-p buf))
-            (setq refused t)
-            (should-error (claude-code-kill session) :type 'user-error)
-            (setq refused nil
-                  signals '())
-            (with-current-buffer buf (setq-local claude-code--pid nil))
-            (should-error (claude-code-kill session) :type 'user-error)
-            (claude-code-detach session)
-            (should-not (buffer-live-p buf))
-            (should (hash-table-empty-p claude-code--managed))
-            (dolist (operation (list #'claude-code-kill #'claude-code-detach
-                                     (lambda (s) (claude-code-rename s "n"))
-                                     (lambda (s) (claude-code-send-text s "t"))
-                                     #'claude-code-interrupt))
-              (should-error (funcall operation session) :type 'user-error))))
-        (claude-code-tests--with-managed-buffer buf
-          (claude-code--register "n" buf "/r" nil)
-          (claude-code-tests--terminal buf)
-          (should-error (claude-code-detach
-                         (claude-code-session--create :id "n" :alive-p t
-                                                      :buffer buf))
-                        :type 'user-error)
-          (should (buffer-live-p buf)))
-        (should-error (claude-code-detach
-                       (claude-code-session--create :id "e" :external-p t))
-                      :type 'user-error)))
-    (should-not signals)
-    (should-not driven)))
-
-(defmacro claude-code-tests--holding (spec &rest body)
-  "Run BODY with a scratch runtime dir and a dtach that records its arguments.
-SPEC is (RUNTIME DTACH ARGS): RUNTIME is bound to a fresh directory that
-`$XDG_RUNTIME_DIR' names, DTACH to an executable that writes each argument it
-gets on a line of the file ARGS, then runs the command behind dtach's six."
-  (declare (indent 1))
-  (pcase-let ((`(,runtime ,dtach ,args) spec))
-    `(ert-with-temp-directory ,runtime
-       (let* ((,dtach (expand-file-name "dtach" ,runtime))
-              (,args (expand-file-name "args" ,runtime))
-              (process-environment
-               (append (list (concat "XDG_RUNTIME_DIR="
-                                     (directory-file-name ,runtime))
-                             (concat "CC_ARGS=" ,args))
-                       process-environment)))
-         (write-region (concat "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CC_ARGS\"\n"
-                               "shift 6\nexec \"$@\"\n")
-                       nil ,dtach)
-         (set-file-modes ,dtach #o700)
-         ,@body))))
-
-(ert-deftest claude-code-test-wrappers-hold-report-and-attach ()
-  "The shell wrappers hold an instance in dtach, report its PID and attach it.
-A real `/bin/sh' runs each, over a dtach that records its arguments."
-  (claude-code-tests--holding (runtime dtach args)
-    (let ((dir (expand-file-name "claude-code" runtime)))
-      (cl-flet ((run (command)
-                  (with-temp-buffer
-                    (cons (apply #'call-process (car command) nil t nil
-                                 (cdr command))
-                          (buffer-string))))
-                (dtach-args ()
-                  (when (file-exists-p args)
-                    (with-temp-buffer
-                      (insert-file-contents args)
-                      (split-string (buffer-string) "\n" t)))))
-        ;; Another user could have planted the directory, and every socket in
-        ;; it attaches a terminal running Claude.
-        (ert-with-temp-directory elsewhere
-          (make-symbolic-link elsewhere dir)
-          (should (eql (car (run (claude-code--holding-command
-                                  dtach "s" '("true"))))
-                       1))
-          (should-not (dtach-args))
-          (delete-file dir))
-        (let* ((socket (expand-file-name "sock" dir))
-               (output (cdr (run (claude-code--holding-command
-                                  dtach "sock"
-                                  (claude-code--reporting-command
-                                   "/bin/sh"
-                                   '("-c" "printf '%s\\n' $$ \"$(umask)\" \"$@\""
-                                     "zero" "a b" "c'd"))))))
-               (master (string-join (cons dtach (dtach-args)) " ")))
-          (should (equal (cadr (member "-c" (dtach-args))) socket))
-          (should (= (file-modes dir) #o700))
-          (should (string-match "\e]52;e;\\([^\a]*\\)\a" output))
-          (let* ((payload (match-string 1 output))
-                 (lines (split-string (substring output (match-end 0)) "\n" t)))
-            (pcase-let ((`(,pid ,umask . ,program-args) lines))
-              (should (= (string-to-number umask 8)
-                         (logand #o777 (lognot (default-file-modes)))))
-              (should (equal program-args '("a b" "c'd")))
-              ;; Dispatched as Ghostel dispatches an OSC 52 eval.
-              (with-temp-buffer
-                (claude-code-instance-mode)
-                (cl-flet ((report (payload)
-                            (let ((parts (split-string-and-unquote payload)))
-                              (apply (cadr (assoc (car parts) ghostel-eval-cmds))
-                                     (cdr parts)))))
-                  ;; The terminal evaluates the report and nothing else.
-                  (should (equal (mapcar #'car ghostel-eval-cmds)
-                                 (list claude-code--pid-report)))
-                  (report (concat claude-code--pid-report " x"))
-                  (should-not claude-code--pid)
-                  (report payload)
-                  (should (eql claude-code--pid (string-to-number pid)))
-                  (should-not ghostel-eval-cmds)))))
-          ;; Only a master the holding command started names its socket.
-          (should (equal (claude-code--holder-socket master) socket))
-          (let ((fallback
-                 "/tmp/claude-code-1000/0b6f2c8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f"))
-            (should (equal (claude-code--holder-socket
-                            (string-replace socket fallback master))
-                           fallback)))
-          (should-not (claude-code--holder-socket
-                       (string-replace socket "/tmp/mine/claude.sock" master)))
-          (should-not (claude-code--holder-socket
-                       (concat dtach " -c " socket " -z claude")))
-          (should-not (claude-code--holder-socket nil))
-          (let ((output (cdr (run (claude-code--attaching-command
-                                   dtach socket)))))
-            (should (string-search "\e[?2004h" output))
-            (should (equal (cadr (member "-a" (dtach-args))) socket))))))))
-
-(defun claude-code-tests--master-args (socket)
-  "Return the command line of the dtach master holding an instance on SOCKET."
-  (format "/usr/bin/dtach -c %s %s /bin/sh -c claude"
-          socket claude-code--dtach-flags))
-
-(defmacro claude-code-tests--with-processes (table &rest body)
-  "Run BODY with TABLE, an alist of (PID PPID ARGS), the process table here.
-Here is the host of `default-directory' on entry.  Every pid in TABLE is live
-there, as is Emacs's own, and nothing but init runs on any other host."
-  (declare (indent 1))
-  (let ((rows (gensym "rows"))
-        (host (gensym "host")))
-    `(let ((,rows ,table)
-           (,host (file-remote-p default-directory)))
-       (cl-letf (((symbol-function 'list-system-processes)
-                  (lambda ()
-                    (if (equal (file-remote-p default-directory) ,host)
-                        (cons (emacs-pid) (mapcar #'car ,rows))
-                      (list 1))))
-                 ((symbol-function 'process-attributes)
-                  (lambda (pid)
-                    (when-let* (((equal (file-remote-p default-directory) ,host))
-                                (row (assq pid ,rows)))
-                      (list (cons 'ppid (nth 1 row)) (cons 'args (nth 2 row)))))))
-         ,@body))))
-
-(ert-deftest claude-code-test-sessions-name-the-holder-of-a-held-instance ()
-  "An external session a detachable instance runs names its socket on its host.
-It does so from its transcript, and before Claude writes one when sessions/
-places the instance in the project or a worktree of it."
-  (cl-flet ((socket (n) (format "/run/user/1000/claude-code/%s" n))
-            (find (sessions id)
-              (seq-find (lambda (s) (equal (claude-code-session-id s) id))
-                        sessions)))
-    (claude-code-tests--with-fixtures
-      (claude-code-tests--with-registry
-        ;; 22222222 runs held, 33333333 unheld, and 88888888, which a program
-        ;; drove, held.
-        (claude-code-tests--with-processes
-            `((1002 900 "claude") (900 1 ,(claude-code-tests--master-args
-                                           (socket "a")))
-              (1003 1 "claude")
-              (1005 901 "claude") (901 1 ,(claude-code-tests--master-args
-                                           (socket "b"))))
-          (let* ((held "22222222-2222-4222-8222-222222222222")
-                 (sessions (claude-code-project-sessions "/home/test/proj")))
-            (should (equal (claude-code-session-holder (find sessions held))
-                           (socket "a")))
-            (dolist (session sessions)
-              (unless (equal (claude-code-session-id session) held)
-                (should-not (claude-code-session-holder session))))
-            (should-not (find sessions
-                              "88888888-8888-4888-8888-888888888888"))))))
-    (claude-code-tests--with-config
-      (claude-code-tests--with-registry
-        ;; (PID ID CWD HELD)
-        (let ((rows '((2001 "root" "/home/test/proj" t)
-                      (2002 "wt" "/home/test/proj/.claude/worktrees/feat" t)
-                      (2003 "other" "/home/other" t)
-                      (2004 "unheld" "/home/test/proj" nil)
-                      (2005 "no-cwd" nil t))))
-          (pcase-dolist (`(,pid ,id ,cwd ,_) rows)
-            (claude-code-tests--write-session-file
-             pid (if cwd
-                     (format "{\"pid\":%d,\"sessionId\":\"%s\",\"cwd\":\"%s\"}"
-                             pid id cwd)
-                   id)))
-          (let ((table (mapcan (pcase-lambda (`(,pid ,_ ,_ ,held))
-                                 (if held
-                                     (list (list pid (+ pid 1000) "claude")
-                                           (list (+ pid 1000) 1
-                                                 (claude-code-tests--master-args
-                                                  (socket pid))))
-                                   (list (list pid 1 "claude"))))
-                               rows)))
-            (cl-flet ((check (host)
-                        (let* ((root (concat host "/home/test/proj"))
-                               (feat (concat root "/.claude/worktrees/feat"))
-                               (sessions (claude-code-project-sessions root)))
-                          (should (equal (sort (mapcar #'claude-code-session-id
-                                                       sessions)
-                                               #'string<)
-                                         '("root" "wt")))
-                          (dolist (session sessions)
-                            (should (claude-code-session-external-p session))
-                            (should-not (claude-code-session-transcript session))
-                            (should-not (claude-code-session-worktree session)))
-                          (should (equal (claude-code-session-holder
-                                          (find sessions "wt"))
-                                         (concat host (socket 2002))))
-                          (should (equal (mapcar #'claude-code-session-id
-                                                 (claude-code-project-sessions
-                                                  feat))
-                                         '("wt"))))))
-              (claude-code-tests--with-processes table
-                (check nil))
-              ;; The same instances on a remote host, whose config dir is this
-              ;; one.
-              (let ((tramp-remote-process-environment
-                     (cons (concat "CLAUDE_CONFIG_DIR=" claude-code-config-dir)
-                           tramp-remote-process-environment)))
-                (claude-code-tests--on-mock-host nil
-                  (let ((host (file-remote-p default-directory)))
-                    (claude-code-tests--with-processes table
-                      (let ((default-directory temporary-file-directory))
-                        (check host)))))))))))))
-
-(defmacro claude-code-tests--attaching (execs &rest body)
-  "Run BODY with `ghostel-exec' stubbed to push (BUFFER PROGRAM ARGS) onto EXECS.
-The terminal it starts runs until its buffer is killed, and every buffer an
-attach hosted is killed afterwards."
-  (declare (indent 1))
-  `(claude-code-tests--without-requiring '(ghostel)
-     (cl-letf (((symbol-function 'ghostel-exec)
-                (lambda (buffer program args)
-                  (with-current-buffer buffer
-                    (setq-local ghostel-program-status nil))
-                  (claude-code-tests--terminal buffer)
-                  (push (list buffer program args) ,execs)))
-               (after-focus-change-function after-focus-change-function))
-       (unwind-protect (progn ,@body)
-         (dolist (exec ,execs)
-           (when (buffer-live-p (car exec)) (kill-buffer (car exec))))))))
-
-(ert-deftest claude-code-test-attach-a-held-instance ()
-  "Attaching hosts a held instance's session in a buffer running dtach's client.
-Only a session a detachable instance runs, whose socket is still there, can be
-attached, and a remote one is found and attached on its host."
-  (claude-code-tests--with-executable bin "dtach"
-    (let* ((claude-code-dtach (expand-file-name "dtach" bin))
-           (sockets (expand-file-name "claude-code" bin))
-           (socket (expand-file-name "0b6f2c8e-1d2a-4c3b-9e4f-5a6b7c8d9e0f"
-                                     sockets))
-           (gone (expand-file-name "00000000-1d2a-4c3b-9e4f-5a6b7c8d9e0f"
-                                   sockets))
-           (id "33333333-3333-4333-8333-333333333333")
-           (cwd "/home/test/proj/.claude/worktrees/feat/")
-           (held `((1003 900 "claude")
-                   (900 1 ,(claude-code-tests--master-args socket)))))
-      (make-directory sockets)
-      (write-region "" nil socket)
-      (claude-code-tests--with-fixtures
-        (claude-code-tests--with-registry
-          (let ((execs '()))
-            (claude-code-tests--attaching execs
-              ;; No process runs it, an unheld `claude' does, and its socket
-              ;; is gone.
-              (dolist (table `(() ((1003 1 "claude"))
-                               ((1003 900 "claude")
-                                (900 1 ,(claude-code-tests--master-args gone)))))
-                (claude-code-tests--with-processes table
-                  (should-error (claude-code-attach "/home/test/proj" id)
-                                :type 'user-error)))
-              (should-not execs)
-              (claude-code-tests--with-processes held
-                (let ((buffer (claude-code-attach "/home/test/proj" id)))
-                  (pcase-let ((`(,exec-buffer ,program ,args) (car execs)))
-                    (should (eq exec-buffer buffer))
-                    (should (equal (cons program args)
-                                   (claude-code--attaching-command
-                                    claude-code-dtach socket))))
-                  (with-current-buffer buffer
-                    (should (equal default-directory cwd))
-                    (should (eql claude-code--pid 1003))
-                    (should-not ghostel-eval-cmds))
-                  (should (plist-get (claude-code-tests--entry id) :detachable))
-                  (let ((session (seq-find
-                                  (lambda (s)
-                                    (equal (claude-code-session-id s) id))
-                                  (claude-code-project-sessions
-                                   "/home/test/proj"))))
-                    (should (claude-code-session-alive-p session))
-                    (should (eq (claude-code-session-buffer session) buffer)))
-                  (should (eq (claude-code-attach "/home/test/proj" id) buffer))
-                  (should (= (length execs) 1))))))))
-      ;; The fixtures again, on a remote host whose config dir they are.
-      (let ((tramp-remote-process-environment
-             (cons (concat "CLAUDE_CONFIG_DIR=" claude-code-tests--fixtures)
-                   tramp-remote-process-environment))
-            (execs '()))
-        (claude-code-tests--with-registry
-          (claude-code-tests--attaching execs
-            (claude-code-tests--on-mock-host nil
-              (let ((host (file-remote-p default-directory))
-                    (exists (symbol-function 'file-exists-p))
-                    (checked '()))
-                (claude-code-tests--with-processes held
-                  ;; Asked from here, so only the code can name the host.
-                  (let ((default-directory temporary-file-directory))
-                    (cl-letf (((symbol-function 'file-exists-p)
-                               (lambda (file)
-                                 (push file checked)
-                                 (funcall exists file))))
-                      (should (equal (buffer-local-value
-                                      'default-directory
-                                      (claude-code-attach
-                                       (concat host "/home/test/proj") id))
-                                     (concat host cwd))))))
-                ;; The mock host shares this file system: only the name asked
-                ;; about shows the socket was looked for on the host.
-                (should (member (concat host socket) checked))))))))))
+(ert-deftest claude-code-test-wrapper-reports-its-pid ()
+  "The launch wrapper reports its PID, then runs the program under it.
+A real `/bin/sh' runs it."
+  (let ((output (with-temp-buffer
+                  (let ((command (claude-code--reporting-command
+                                  "/bin/sh"
+                                  '("-c" "printf '%s\\n' $$ \"$@\""
+                                    "zero" "a b" "c'd"))))
+                    (apply #'call-process (car command) nil t nil (cdr command)))
+                  (buffer-string))))
+    (should (string-match "\e]52;e;\\([^\a]*\\)\a" output))
+    (let* ((payload (match-string 1 output))
+           (lines (split-string (substring output (match-end 0)) "\n" t)))
+      (pcase-let ((`(,pid . ,program-args) lines))
+        (should (equal program-args '("a b" "c'd")))
+        ;; Dispatched as Ghostel dispatches an OSC 52 eval.
+        (with-temp-buffer
+          (claude-code-instance-mode)
+          (cl-flet ((report (payload)
+                      (let ((parts (split-string-and-unquote payload)))
+                        (apply (cadr (assoc (car parts) ghostel-eval-cmds))
+                               (cdr parts)))))
+            ;; The terminal evaluates the report and nothing else.
+            (should (equal (mapcar #'car ghostel-eval-cmds)
+                           (list claude-code--pid-report)))
+            (report (concat claude-code--pid-report " x"))
+            (should-not claude-code--pid)
+            (report payload)
+            (should (eql claude-code--pid (string-to-number pid)))
+            (should-not ghostel-eval-cmds)))))))
 
 (ert-deftest claude-code-test-local-instance-follows-its-directory-and-reports-changes ()
   "A local instance follows the directory sessions/ names and reports its changes.
@@ -2081,26 +1716,22 @@ Every call returns RESULT, 0 for a delivered signal."
         (when (file-exists-p file) (delete-file file))))))
 
 (ert-deftest claude-code-test-kill-signals-on-the-sessions-host ()
-  "An external session is signalled on its transcript's or holder's host."
-  (pcase-dolist (`(,transcript ,holder ,host)
-                 '(("/ssh:box:/home/me/proj/e.jsonl" nil "/ssh:box:")
-                   (nil "/ssh:box:/run/s" "/ssh:box:")
-                   (nil "/run/s" nil)))
-    (claude-code-tests--with-registry
-      (let ((signals '())
-            (asked 'none))
-        (cl-letf (((symbol-function 'claude-code--running)
-                   (lambda (host)
-                     (setq asked host)
-                     (let ((running (make-hash-table :test 'equal)))
-                       (puthash "e" 31 running)
-                       running))))
-          (claude-code-tests--signalling signals 0
-            (claude-code-kill (claude-code-session--create
-                               :id "e" :external-p t
-                               :transcript transcript :holder holder))))
-        (should (equal asked host))
-        (should (equal signals `((31 SIGTERM ,host))))))))
+  "An external session is signalled on its transcript's host."
+  (claude-code-tests--with-registry
+    (let ((signals '())
+          (asked 'none))
+      (cl-letf (((symbol-function 'claude-code--running)
+                 (lambda (host)
+                   (setq asked host)
+                   (let ((running (make-hash-table :test 'equal)))
+                     (puthash "e" 31 running)
+                     running))))
+        (claude-code-tests--signalling signals 0
+          (claude-code-kill (claude-code-session--create
+                             :id "e" :external-p t
+                             :transcript "/ssh:box:/home/me/proj/e.jsonl"))))
+      (should (equal asked "/ssh:box:"))
+      (should (equal signals '((31 SIGTERM "/ssh:box:")))))))
 
 (defconst claude-code-tests--export-answer
   (concat "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\","
@@ -2741,7 +2372,7 @@ onto its next session and never outlives its row."
                          (funcall row "c" :external-p t)
                          (funcall row "i1" :alive-p t :buffer instance)
                          (funcall row "d") (funcall row "e") (funcall row "f")))
-         (acted '()) (detached '()) (confirm t)
+         (acted '()) (confirm t)
          (refuse nil) (fault nil) (reported nil)
          (operation (lambda (session)
                       (let ((id (claude-code-session-id session)))
@@ -2769,9 +2400,6 @@ onto its next session and never outlives its row."
                           (funcall real root))))
                      ((symbol-function 'claude-code-kill) operation)
                      ((symbol-function 'claude-code-delete) operation)
-                     ((symbol-function 'claude-code-detach)
-                      (lambda (session)
-                        (push (claude-code-session-id session) detached)))
                      ((symbol-function 'yes-or-no-p) (lambda (_) confirm))
                      ((symbol-function 'message)
                       (lambda (fmt &rest args)
@@ -2837,13 +2465,7 @@ onto its next session and never outlives its row."
               (should-error (claude-code-sessions-delete) :type 'file-error)
               (should (= (length acted) 1))
               (should (equal (funcall ids 'dead)
-                             (remove (car acted) '("d" "e" "f"))))
-              ;; Detaching kills nothing.
-              (setq acted '())
-              (funcall mark "a")
-              (claude-code-sessions-detach)
-              (should (equal detached '("a")))
-              (should-not acted))))
+                             (remove (car acted) '("d" "e" "f")))))))
       (mapc #'kill-buffer (list view sibling instance)))))
 
 ;;;; Integration (real Ghostel + real `claude')
@@ -2916,87 +2538,6 @@ Ghostel terminals."
             ;; Give a second report the chance to arrive that it must not take.
             (claude-code-tests--await (lambda () (> fired 1)) 0.5)
             (should (= fired 1))))))))
-
-(ert-deftest claude-code-test-integration-detach-and-attach ()
-  "A detachable instance outlives its buffer, is attached again, then killed.
-Real dtach and Ghostel hold a stand-in `claude' that files a sessions/ entry
-and a transcript as the CLI would, then sleeps under its PID."
-  (skip-unless (getenv "CLAUDE_CODE_INTEGRATION"))
-  (skip-unless (executable-find "dtach"))
-  (require 'ghostel)
-  (ert-with-temp-directory dir
-    (let* ((root (directory-file-name (file-truename dir)))
-           (cli (expand-file-name "claude" dir))
-           (claude-code-cli cli)
-           (claude-code-config-dir (expand-file-name "config" dir))
-           (claude-code-mcp-enabled nil)
-           (process-environment
-            (append (list (concat "XDG_RUNTIME_DIR=" root)
-                          (concat "CC_ENC=" (claude-code--encode-cwd root)))
-                    process-environment))
-           (after-focus-change-function after-focus-change-function)
-           (session (lambda (id)
-                      (claude-code-tests--find-session
-                       (claude-code-project-sessions root) id)))
-           pid)
-      (write-region
-       (concat "#!/bin/sh\n"
-               "while [ $# -gt 0 ]; do [ \"$1\" = --session-id ] && id=$2; shift; done\n"
-               "c=$CLAUDE_CONFIG_DIR\n"
-               "mkdir -p \"$c/sessions\" \"$c/projects/$CC_ENC\"\n"
-               "printf '{\"type\":\"user\",\"entrypoint\":\"cli\",\"timestamp\":"
-               "\"2026-11-08T00:00:00.000Z\"}\\n' > \"$c/projects/$CC_ENC/$id.jsonl\"\n"
-               "printf '{\"pid\":%d,\"sessionId\":\"%s\",\"cwd\":\"%s\","
-               "\"status\":\"idle\"}' $$ \"$id\" \"$PWD\" > \"$c/sessions/$$.json\"\n"
-               "exec sleep 600\n")
-       nil cli)
-      (set-file-modes cli #o700)
-      (claude-code-tests--with-registry
-        (unwind-protect
-            (pcase-let ((`(,id . ,buffer)
-                         (claude-code-spawn root :detachable t)))
-              (should (claude-code-tests--await
-                       (lambda ()
-                         (when-let* ((reported (buffer-local-value
-                                                'claude-code--pid buffer)))
-                           (claude-code--pid-info reported)))
-                       10))
-              (setq pid (buffer-local-value 'claude-code--pid buffer))
-              (should (claude-code-session-alive-p (funcall session id)))
-              ;; Closing the buffer detaches: the instance runs on, external
-              ;; and attachable.
-              (let ((kill-buffer-query-functions nil)) (kill-buffer buffer))
-              ;; Give it the chance to die that it must not take.
-              (claude-code-tests--await (lambda () (not (process-attributes pid))) 1)
-              (should (process-attributes pid))
-              (let ((external (funcall session id)))
-                (should (claude-code-session-external-p external))
-                (should (claude-code-session-holder external)))
-              ;; Attaching makes it alive again, in a buffer of its own.
-              (let ((attached (claude-code-attach root id)))
-                (should (claude-code-tests--await
-                         (lambda () (claude-code--session-process attached)) 5))
-                ;; dtach's client stays only once it has connected, so give it
-                ;; the chance to fail that it must not take.
-                (claude-code-tests--await
-                 (lambda () (not (claude-code--session-process attached))) 1)
-                (should (claude-code--session-process attached))
-                (should (eql (buffer-local-value 'claude-code--pid attached) pid))
-                (let ((alive (funcall session id)))
-                  (should (claude-code-session-alive-p alive))
-                  (should (eq (claude-code-session-buffer alive) attached))
-                  ;; Killing it ends the instance, and its buffer with it.
-                  (claude-code-kill alive))
-                (should (claude-code-tests--await
-                         (lambda () (not (buffer-live-p attached))) 10))
-                (should-not (process-attributes pid))))
-          ;; dtach's master and clients name the socket under ROOT, and the
-          ;; master's end takes the instance with it.
-          (dolist (process (list-system-processes))
-            (when (string-search root (or (alist-get 'args
-                                                     (process-attributes process))
-                                          ""))
-              (signal-process process 'SIGKILL))))))))
 
 (ert-deftest claude-code-test-integration-export-transcript ()
   "A real CLI exports a transcript's whole conversation, in order.

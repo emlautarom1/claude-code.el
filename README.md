@@ -9,7 +9,6 @@ Status: early. A personal package with no backwards-compatibility guarantees.
 - Emacs 30.1+
 - [Ghostel](https://github.com/dakra/ghostel)
 - The `claude` CLI on the project's host
-- [`dtach`](https://github.com/crigler/dtach) on any host that runs detachable instances
 - For the MCP server: a running Emacs server, and `sh`, `base64` and `emacsclient` on the `PATH` of each `claude` that uses it
 - For desktop notifications: Emacs built with D-Bus, and a notification daemon. On GNOME, a click shows the instance without giving Emacs keyboard focus, so click once more before typing.
 
@@ -29,13 +28,12 @@ Put `claude-code.el` and `claude-code-mcp.el` on your `load-path` and `(require 
 
 | Key | Action |
 |---|---|
-| `RET` | focus an alive session, attach a `⇄` one, resume a dead one, or fold or unfold a group |
+| `RET` | focus an alive session, resume a dead one, or fold or unfold a group |
 | `o` | like `RET`, in another window |
 | `TAB` | fold or unfold the group at point |
 | `c` | create a session |
 | `n` / `p` | next / previous line |
 | `k` | kill the marked running sessions, or the one at point |
-| `x` | detach the marked alive sessions, or the one at point |
 | `d` | delete the marked dead sessions, or the one at point |
 | `r` | rename the alive session at point |
 | `i` | interrupt the alive session at point |
@@ -47,7 +45,7 @@ Put `claude-code.el` and `claude-code-mcp.el` on your `load-path` and `(require 
 | `g` | refresh |
 | `?` | list every key |
 
-A row's status is followed by `✓` when its last turn finished or `✗` when it failed, until you type into the instance, and by `⇄` when `RET` attaches it. On a row, the echo area shows Claude's message on the last turn, if it sent one, and the session's recap, the summary Claude writes while you are away from it.
+A row's status is followed by `✓` when its last turn finished or `✗` when it failed, until you type into the instance. On a row, the echo area shows Claude's message on the last turn, if it sent one, and the session's recap, the summary Claude writes while you are away from it.
 
 Instance buffers are in `claude-code-instance-mode`: a `display-buffer-alist` entry for `(derived-mode . claude-code-instance-mode)` decides where they open, and keys for them go in its map:
 
@@ -63,7 +61,6 @@ An instance that finishes a turn, waits on you or fails raises a desktop notific
 
 ## Options
 
-- `claude-code-detachable` chooses which instances keep running on their host when their buffer closes or Emacs exits; by default, those in remote directories.
 - `claude-code-renderer` forces Claude's `inline` or `fullscreen` renderer over its `tui` setting.
 - `claude-code-notify-function` replaces the notification handler; nil turns notifications off.
 

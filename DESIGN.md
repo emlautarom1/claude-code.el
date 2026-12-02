@@ -6,10 +6,8 @@ Terms follow Claude Code's own vocabulary where it has one, and each term has on
 
 - **Session**: one Claude Code conversation. Its id is its only durable name.
 - **Transcript**: Claude's on-disk record of a session's conversation, which outlives any process.
-- **Instance**: a running `claude` process. Claude can move it to another session without a restart. A *managed* instance is one this Emacs launched or attached and hosts in a terminal buffer.
-- **Kill** ends an instance's process. **Close** ends its buffer, and the process with it unless the instance is detachable.
-- **Detachable instance**: an instance held on its host by `dtach`, so it outlives its buffer and Emacs. *Detaching* closes its buffer on purpose.
-- **Liveness**: a session is *alive* when a managed instance runs it, *external* when a `claude` outside Emacs runs it, and *dead* when nothing does. An external session a detachable instance runs is *attachable*: attaching hosts it in a new buffer, making it alive again.
+- **Instance**: a running `claude` process. Claude can move it to another session without a restart. A *managed* instance is one this Emacs launched and hosts in a terminal buffer.
+- **Liveness**: a session is *alive* when a managed instance runs it, *external* when a `claude` outside Emacs runs it, and *dead* when nothing does.
 - **Status**: what an alive session is doing, in Claude's own words, shown verbatim.
 - **Project**: a `project.el` project, with a view of its own listing the sessions that work in it.
 - **Worktree session**: a session Claude runs in one of the git worktrees it keeps inside a project.
@@ -24,7 +22,7 @@ The core has adapters, a model, operations, notifications and a view.
 
 **Model and view.** Every capability is a plain Elisp function usable without the UI. The view is a thin layer over them, and nothing below it calls into it. Safety checks live below the view, so they hold for every caller.
 
-**Adapters.** Each external source has its own adapter, which hands plain data to a model the package owns: Claude's state in the config dir, the status records Ghostel keeps for an instance, and `dtach`. Claude's on-disk state is undocumented and changes between releases, so a change there is fixed in one adapter.
+**Adapters.** Each external source has its own adapter, which hands plain data to a model the package owns: Claude's state in the config dir, and the status records Ghostel keeps for an instance. Claude's on-disk state is undocumented and changes between releases, so a change there is fixed in one adapter.
 
 **Dependencies.** As few as possible. A new one needs a reason no built-in library can answer.
 
@@ -32,7 +30,7 @@ The core has adapters, a model, operations, notifications and a view.
 
 ### Only managed instances make a session alive
 
-Only a managed instance makes a session alive, since only its terminal is one Emacs can send text and interrupts to. Emacs never resumes or deletes a session another process runs. An external session can still be ended from Emacs, and attached when a detachable instance runs it.
+Only a managed instance makes a session alive, since only its terminal is one Emacs can send text and interrupts to. Emacs never resumes or deletes a session another process runs. An external session can still be ended from Emacs.
 
 ### An instance is not a session
 
@@ -62,8 +60,7 @@ The column shows only the worktree Claude records for a session, never where its
 
 ## The MCP server
 
-The server rides on the Emacs server. Each local instance Emacs launches while its Emacs server runs is handed, on its command line, a small stdio bridge that calls `emacsclient`. The bridge holds no connection, so an instance that outlives Emacs reaches the next Emacs serving under the same name.
-
+The server rides on the Emacs server. Each local instance Emacs launches while its Emacs server runs is handed, on its command line, a small stdio bridge that calls `emacsclient`.
 A tool call runs in the working directory of the session that made it. That directory is context for the tool, not a sandbox. Calls run inside the user's Emacs, so a long one stalls the editor and every other caller until it returns.
 
 ### Threat model

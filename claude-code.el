@@ -11,8 +11,8 @@
 ;;; Commentary:
 
 ;; Orchestrate Claude Code CLI sessions per `project.el' project.  Emacs hosts
-;; the instances it launches or attaches in `ghostel' terminal buffers, and a
-;; view lists a project's sessions, alive, external or dead, and acts on them.
+;; the instances it launches in `ghostel' terminal buffers, and a view lists a
+;; project's sessions, alive, external or dead, and acts on them.
 
 ;;; Code:
 
@@ -65,20 +65,6 @@
 A bare name is searched for on the project's host: on variable `exec-path'
 locally, on `tramp-remote-path' remotely.  A wrapper script must `exec' the
 CLI, so the CLI runs under the wrapper's PID."
-  :type 'string)
-
-(defcustom claude-code-detachable 'remote
-  "Which new instances are detachable by default.
-A detachable instance runs under `claude-code-dtach' on its host, so closing its
-buffer leaves it running.  `remote' makes an instance in a remote directory
-detachable, t every instance, and nil none."
-  :type '(choice (const :tag "Remote instances" remote)
-                 (const :tag "Every instance" t)
-                 (const :tag "None" nil)))
-
-(defcustom claude-code-dtach "dtach"
-  "Executable a detachable instance runs under.
-Searched for on the instance's host as `claude-code-cli' is."
   :type 'string)
 
 (defcustom claude-code-config-dir nil
@@ -433,69 +419,6 @@ Each descriptor is a plist with keys :id, :interactive-p, :title, :last-prompt,
     (cons (plist-get record :state) (plist-get record :msg))))
 
 
-;;;; dtach adapter
-
-(defconst claude-code--dtach-flags "-E -z -r ctrl_l"
-  "The dtach flags every master and client runs with.
-They leave the detach and suspend keys to Claude, and send a Ctrl-L on attach,
-which makes Claude repaint the screen, but not an inline instance's scrollback,
-when no dialog is open.")
-
-(defconst claude-code--holding-script
-  (concat
-   "if [ -n \"$XDG_RUNTIME_DIR\" ]; then d=$XDG_RUNTIME_DIR/claude-code;"
-   " else d=/tmp/claude-code-$(id -u); fi;"
-   " (umask 077; mkdir -p \"$d\") && [ -O \"$d\" ] && [ ! -L \"$d\" ]"
-   " && chmod 700 \"$d\""
-   " || { printf 'claude-code: cannot hold instances in %s\\n' \"$d\" >&2;"
-   " exit 1; };"
-   " n=$1; shift; exec \"$0\" -c \"$d/$n\" " claude-code--dtach-flags " \"$@\"")
-  "The `/bin/sh' script starting a detachable instance under dtach.
-Called with dtach as $0, the socket's name, and the command.  The terminal
-running it becomes the first client, so it answers Claude's startup probes.")
-
-(defun claude-code--holding-command (dtach name command)
-  "Return COMMAND run as a detachable instance under DTACH, on socket NAME."
-  (append (list "/bin/sh" "-c" claude-code--holding-script dtach name)
-          command))
-
-(defconst claude-code--holder-args-re
-  (rx bos (+ (not blank)) " -c "
-      (group "/" (* (not blank)) "/claude-code" (? "-" (+ digit))
-             "/" (+ (not (any blank "/"))))
-      " " (literal claude-code--dtach-flags) " ")
-  "Matches the command line of a master `claude-code--holding-script' started.")
-
-(defun claude-code--holder-socket (args)
-  "Return the socket named by ARGS, a dtach master's command line, or nil."
-  (and (stringp args)
-       (string-match claude-code--holder-args-re args)
-       (match-string 1 args)))
-
-(defun claude-code--holder (pid &optional host)
-  "Return the dtach socket on HOST of the detachable instance PID, or nil.
-On a remote HOST, TRAMP answers from its last `list-system-processes' there."
-  (let ((default-directory (concat host "/")))
-    (when-let* ((ppid (alist-get 'ppid (process-attributes pid))))
-      (claude-code--holder-socket (alist-get 'args (process-attributes ppid))))))
-
-(defun claude-code--attaching-command (dtach socket)
-  "Return the command attaching a terminal through DTACH to SOCKET."
-  (list "/bin/sh" "-c"
-        ;; Claude's startup modes, which it does not reliably repeat for a new
-        ;; client: bracketed paste, palette and focus reports, kitty keys.  Not
-        ;; the alt screen, so a fullscreen instance repaints on the main one.
-        (concat "printf '\\033[?2004h\\033[?2031h\\033[?1004h\\033[>5u';"
-                " exec \"$0\" -a \"$1\" " claude-code--dtach-flags)
-        dtach socket))
-
-(defun claude-code--held-instance-ended-p (event)
-  "Return non-nil when process EVENT of a dtach client says its instance ended."
-  ;; The client exits 0 only when its master hangs up, which it does once the
-  ;; instance ends.
-  (equal event "finished\n"))
-
-
 ;;;; Model
 
 (cl-defstruct (claude-code-session (:constructor claude-code-session--create)
@@ -507,22 +430,21 @@ the project's host, nil until reported.  STATUS is an alive session's \"idle\",
 \"busy\", \"waiting\" or \"shell\", with WAITING-FOR set while waiting.
 TURN-END is how its last turn ended, `done' or `error', with TURN-END-MESSAGE
 Claude's message on it, if any.  EXTERNAL-P is non-nil when a `claude' outside
-Emacs runs it, and HOLDER is then the dtach socket file of the detachable
-instance running it, if any.  TITLE, LAST-PROMPT, RECAP and LAST-ACTIVE come
-from the transcript, the file TRANSCRIPT, nil before Claude writes one.
-WORKTREE names the session's worktree, nil for the main tree, and
-WORKTREE-BINDING is the transcript's record of it."
+Emacs runs it.  TITLE, LAST-PROMPT, RECAP and LAST-ACTIVE come from the
+transcript, the file TRANSCRIPT, nil before Claude writes one.  WORKTREE names
+the session's worktree, nil for the main tree, and WORKTREE-BINDING is the
+transcript's record of it."
   id status waiting-for turn-end turn-end-message alive-p pid buffer
   worktree worktree-binding title last-prompt recap transcript external-p
-  last-active holder)
+  last-active)
 
 (defvar claude-code--managed (make-hash-table :test 'eq)
   "Hash of instance buffer -> plist describing the managed instance in it.
 Keys: :origin, the normalized root it was launched from, whose host is the
 instance's; :worktree, the worktree it was asked for; :session, the session it
-runs, and :info, what sessions/ says of its process, both as last read;
-:detachable, whether it is; and :named, (ID . ARGS) for the
-`claude-code--transcript-session-args' a query last built for session ID.")
+runs, and :info, what sessions/ says of its process, both as last read; and
+:named, (ID . ARGS) for the `claude-code--transcript-session-args' a query last
+built for session ID.")
 
 (defvar-local claude-code--pid nil
   "PID of the `claude' this buffer hosts, on its host; nil until reported.")
@@ -588,11 +510,10 @@ what the last query read."
       ;; than putting two processes on one session.
       #'always)))
 
-(defun claude-code--running (&optional host live)
+(defun claude-code--running (&optional host)
   "Return a hash of session id -> what runs it on HOST.
-That is a managed instance's buffer, or the PID of a `claude' outside Emacs.
-LIVE is HOST's `claude-code--live-table', when the caller has already read it."
-  (let* ((live (or live (claude-code--live-table host)))
+That is a managed instance's buffer, or the PID of a `claude' outside Emacs."
+  (let* ((live (claude-code--live-table host))
          (running-p (unless (hash-table-empty-p live)
                       (claude-code--pid-running-p host)))
          (instances (cl-loop for buffer being the hash-keys of claude-code--managed
@@ -701,15 +622,10 @@ A remote instance's transcript fields are those the last query read."
 (defun claude-code-project-sessions (project-root)
   "Return the list of `claude-code-session' structs for PROJECT-ROOT.
 These are the sessions of its transcripts that a person drove or a managed
-instance runs, and the sessions with no transcript there that a managed or
-detachable instance runs under PROJECT-ROOT."
+instance runs, and the sessions with no transcript there that a managed
+instance runs under PROJECT-ROOT."
   (let* ((root (claude-code--normalize-root project-root))
-         (host (file-remote-p root))
-         (live (claude-code--live-table host))
-         (running (claude-code--running host live))
-         (holder (lambda (pid)
-                   (when-let* ((socket (claude-code--holder pid host)))
-                     (concat host socket))))
+         (running (claude-code--running (file-remote-p root)))
          (seen (make-hash-table :test 'equal))
          (sessions '()))
     (dolist (tr (claude-code--project-transcripts root))
@@ -722,24 +638,16 @@ detachable instance runs under PROJECT-ROOT."
                      runner (claude-code--transcript-session-args tr))
                   (apply #'claude-code-session--create
                          :id id :alive-p nil :external-p (and runner t)
-                         :holder (and runner (funcall holder runner))
                          (claude-code--transcript-session-args tr)))
                 sessions))))
     ;; Claude writes no transcript before a session's first input.
     (maphash (lambda (id runner)
-               (unless (gethash id seen)
-                 (if (bufferp runner)
-                     (when-let* ((origin (plist-get (gethash runner
-                                                             claude-code--managed)
-                                                    :origin))
-                                 ((claude-code--under-root-p origin root)))
-                       (push (claude-code--alive-session runner) sessions))
-                   (when-let* ((cwd (plist-get (gethash runner live) :cwd))
-                               ((claude-code--under-root-p cwd root))
-                               (socket (funcall holder runner)))
-                     (push (claude-code-session--create :id id :external-p t
-                                                        :holder socket)
-                           sessions)))))
+               (when-let* (((bufferp runner))
+                           ((not (gethash id seen)))
+                           (origin (plist-get (gethash runner claude-code--managed)
+                                              :origin))
+                           ((claude-code--under-root-p origin root)))
+                 (push (claude-code--alive-session runner) sessions)))
              running)
     (nreverse sessions)))
 
@@ -987,23 +895,9 @@ A `ghostel-program-status-functions' entry taking RECORD-ID, OLD and NEW."
 (defvar claude-code-last-instance-exit-hook nil
   "Hook run once the last managed instance's buffer has closed.")
 
-(defvar-local claude-code--exit-event nil
-  "The event this instance's terminal ended on, nil while it runs.")
-
-(defun claude-code--runs-on-p (buffer)
-  "Return non-nil when BUFFER's instance goes on running without BUFFER."
-  (and (plist-get (gethash buffer claude-code--managed) :detachable)
-       (not (claude-code--held-instance-ended-p
-             (buffer-local-value 'claude-code--exit-event buffer)))
-       (or (claude-code--session-process buffer)
-           (claude-code--instance-pid buffer))))
-
 (defun claude-code--on-buffer-kill ()
   "Unregister the instance hosted in the buffer being killed."
   (when-let* ((entry (gethash (current-buffer) claude-code--managed)))
-    (when (claude-code--runs-on-p (current-buffer))
-      (message "Detached %s: its instance runs on as an external session"
-               (buffer-name)))
     (remhash (current-buffer) claude-code--managed)
     (when (zerop (hash-table-count claude-code--managed))
       (run-hook-wrapped 'claude-code-last-instance-exit-hook
@@ -1017,10 +911,9 @@ A `ghostel-program-status-functions' entry taking RECORD-ID, OLD and NEW."
       (claude-code--sessions-changed))))
 
 (defun claude-code--report-exit (buffer event)
-  "Record the EVENT BUFFER's terminal ended on, reporting an abnormal end.
+  "Report BUFFER's terminal ending abnormally on EVENT.
 The report quotes the terminal's last lines, which die with BUFFER."
-  (with-current-buffer buffer (setq claude-code--exit-event event))
-  (unless (or (equal event "finished\n") (claude-code--runs-on-p buffer))
+  (unless (equal event "finished\n")
     (message "%s" (string-join
                    (cons (concat (buffer-name buffer) " " (string-trim event))
                          ;; Ghostel's filter joins the lines it wrapped.
@@ -1031,9 +924,9 @@ The report quotes the terminal's last lines, which die with BUFFER."
                                3))
                    "\n"))))
 
-(defun claude-code--register (id buffer origin worktree &optional detachable)
+(defun claude-code--register (id buffer origin worktree)
   "Register the instance BUFFER hosts, launched on session ID from ORIGIN.
-WORKTREE is its worktree request and DETACHABLE whether it is detachable."
+WORKTREE is its worktree request."
   (with-current-buffer buffer
     (setq-local ghostel-kill-buffer-on-exit t)
     (add-hook 'ghostel-exit-functions #'claude-code--report-exit nil t)
@@ -1041,8 +934,7 @@ WORKTREE is its worktree request and DETACHABLE whether it is detachable."
   (puthash buffer
            (list :origin origin
                  :worktree (and (stringp worktree) worktree)
-                 :session id
-                 :detachable detachable)
+                 :session id)
            claude-code--managed)
   (unless (file-remote-p origin)
     (claude-code--watch-sessions)
@@ -1145,18 +1037,14 @@ then `exec's PROGRAM under that PID."
                 program)
           args))
 
-(defun claude-code--start-terminal (buffer command env &optional pid)
+(defun claude-code--start-terminal (buffer command env)
   "Run COMMAND as the terminal of an instance in BUFFER, with ENV set.
-ENV is a list of (NAME . VALUE) cells.  PID is the instance's when it is
-already known, and then no report of it is awaited.  BUFFER is killed when
-Ghostel fails to start the terminal."
+ENV is a list of (NAME . VALUE) cells.  BUFFER is killed when Ghostel fails to
+start the terminal."
   ;; Ahead of the spawn: Ghostel refuses a mode change once the terminal
   ;; process is live.
   (with-current-buffer buffer
-    (claude-code-instance-mode)
-    (when pid
-      (setq-local ghostel-eval-cmds nil
-                  claude-code--pid pid)))
+    (claude-code-instance-mode))
   ;; Set from the hook, in the instance's buffer, where `process-environment'
   ;; may be buffer-local.
   (let ((env-hook (lambda () (claude-code--apply-env env)))
@@ -1173,12 +1061,11 @@ Ghostel fails to start the terminal."
       (unless started (kill-buffer buffer))))
   (claude-code--install-notifications buffer))
 
-(defun claude-code--launch (id project-root detachable &rest opts)
+(defun claude-code--launch (id project-root &rest opts)
   "Host a `claude' instance for session ID in a new buffer; return the buffer.
 PROJECT-ROOT is where it is launched from, except that a worktree Claude built
-is swapped for its parent, with `:worktree' defaulting to its name.  A non-nil
-DETACHABLE makes the instance detachable.  OPTS are the other keywords
-`claude-code--build-args' takes."
+is swapped for its parent, with `:worktree' defaulting to its name.  OPTS are
+the other keywords `claude-code--build-args' takes."
   (require 'ghostel)
   (require 'claude-code-mcp)
   (let* (;; Resolved first so a bad value aborts before a buffer is created.
@@ -1189,13 +1076,6 @@ DETACHABLE makes the instance detachable.  OPTS are the other keywords
          (worktree (or (plist-get opts :worktree) (cdr tree)))
          (default-directory (file-name-as-directory root))
          (program (claude-code--resolve-executable claude-code-cli))
-         (dtach (and detachable
-                     (condition-case err
-                         (claude-code--resolve-executable claude-code-dtach)
-                       (user-error
-                        (user-error "%s, which a detachable instance needs (see `%s')"
-                                    (error-message-string err)
-                                    'claude-code-detachable)))))
          (config (claude-code--config-env (file-remote-p root)))
          (buffer (generate-new-buffer
                   (funcall claude-code-buffer-name-function root)))
@@ -1207,117 +1087,58 @@ DETACHABLE makes the instance detachable.  OPTS are the other keywords
                            (apply #'claude-code--build-args
                                   :session-id id :worktree worktree opts)))))
     (claude-code--start-terminal
-     buffer
-     (if dtach
-         (claude-code--holding-command dtach (claude-code--new-uuid) command)
-       command)
+     buffer command
      (append renderer-env
              (list (cons "CLAUDE_CONFIG_DIR" config))
              (cdr mcp)))
-    (claude-code--register id buffer root worktree (and detachable t))
+    (claude-code--register id buffer root worktree)
     buffer))
-
-(defun claude-code--detachable-default (root)
-  "Return whether `claude-code-detachable' makes an instance in ROOT detachable."
-  (pcase claude-code-detachable
-    ('remote (and (file-remote-p root) t))
-    (value (and value t))))
 
 ;;;###autoload
 (cl-defun claude-code-spawn (project-root
-                             &key prompt name worktree model effort
-                             (detachable (claude-code--detachable-default
-                                          project-root)))
+                             &key prompt name worktree model effort)
   "Spawn a new Claude Code instance for PROJECT-ROOT; return (ID . BUFFER).
 ID is the new session's id.  PROMPT is an initial prompt and NAME the session's
 display name.  WORKTREE requests a git worktree: t for one Claude names, or the
 name of one to enter or create.  MODEL and EFFORT set the model and the effort
-level (\"low\" to \"max\").  DETACHABLE defaults to what
-`claude-code-detachable' says for PROJECT-ROOT."
+level (\"low\" to \"max\")."
   (let ((id (claude-code--new-uuid)))
-    (cons id (claude-code--launch id project-root detachable
+    (cons id (claude-code--launch id project-root
                                   :prompt prompt :name name :worktree worktree
                                   :model model :effort effort))))
 
-(defun claude-code--resume (root id binding detachable)
-  "Resume session ID under ROOT with worktree BINDING; return its buffer.
-A new instance is detachable when DETACHABLE is non-nil."
+(defun claude-code--resume (root id binding)
+  "Resume session ID under ROOT with worktree BINDING; return its buffer."
   (let ((runner (gethash id (claude-code--running (file-remote-p root)))))
     (cond
      ((bufferp runner) runner)
      (runner (user-error "Session %s is running outside Emacs" id))
      (t (claude-code--launch
-         id root detachable :resume id
+         id root :resume id
          :worktree (claude-code--resume-worktree
                     (claude-code--normalize-root root) binding))))))
 
 ;;;###autoload
-(cl-defun claude-code-resume (project-root id
-                              &key (detachable (claude-code--detachable-default
-                                                project-root)))
+(defun claude-code-resume (project-root id)
   "Resume session ID for PROJECT-ROOT in a new instance; return its buffer.
 When an instance Emacs manages already runs ID, return its buffer instead.
-Refuses a session a `claude' outside Emacs runs.  DETACHABLE defaults to what
-`claude-code-detachable' says for PROJECT-ROOT."
+Refuses a session a `claude' outside Emacs runs."
   (let ((root (claude-code--normalize-root project-root)))
     (claude-code--resume
      project-root id
-     (plist-get (claude-code--transcript-for root id) :worktree-binding)
-     detachable)))
-
-;;;###autoload
-(defun claude-code-attach (project-root id &optional name)
-  "Attach to the detachable instance running session ID; return its buffer.
-PROJECT-ROOT is a project listing the session.  The new buffer is named after
-NAME, when given, until Claude's next title.  When an instance Emacs manages
-already runs ID, return its buffer."
-  (require 'ghostel)
-  (let* ((root (claude-code--normalize-root project-root))
-         (host (file-remote-p root))
-         (runner (gethash id (claude-code--running host)))
-         (socket (and (integerp runner) (claude-code--holder runner host))))
-    (cond
-     ((bufferp runner) runner)
-     ((null runner) (user-error "Session %s is not running" id))
-     ((null socket) (user-error "Session %s is running outside Emacs" id))
-     ((not (file-exists-p (concat host socket)))
-      (user-error "Session %s has lost its socket %s and cannot be attached"
-                  id socket))
-     (t
-      (let* ((default-directory (file-name-as-directory
-                                 (or (claude-code--pid-cwd runner host) root)))
-             (dtach (claude-code--resolve-executable claude-code-dtach))
-             (buffer (generate-new-buffer
-                      ;; Claude repeats no title on attach.
-                      (or (and name (claude-code--ghostel-buffer-name name))
-                          (funcall claude-code-buffer-name-function root)))))
-        (claude-code--start-terminal
-         buffer (claude-code--attaching-command dtach socket) nil runner)
-        (claude-code--register id buffer root nil t)
-        buffer)))))
+     (plist-get (claude-code--transcript-for root id) :worktree-binding))))
 
 (defun claude-code-kill (session)
   "Kill the process running SESSION, leaving the session dead."
   (let ((id (claude-code-session-id session)))
     (cond
      ((claude-code-session-alive-p session)
-      (let* ((buffer (claude-code--buffer session))
-             (entry (gethash buffer claude-code--managed))
-             (pid (claude-code--instance-pid buffer)))
-        (cond
-         ((not (plist-get entry :detachable))
-          (let ((kill-buffer-query-functions nil))
-            (kill-buffer buffer)))
-         ((not pid)
-          (user-error "Session %s has not reported its process yet" id))
-         ((not (zerop (signal-process pid 'SIGTERM
-                                      (claude-code--entry-host entry))))
-          (user-error "Could not signal process %d of session %s" pid id)))))
+      (let ((kill-buffer-query-functions nil))
+        (kill-buffer (claude-code--buffer session))))
      ((not (claude-code-session-external-p session))
       (user-error "Session %s is not running" id))
      (t
-      (let* ((host (file-remote-p (or (claude-code-session-transcript session)
-                                      (claude-code-session-holder session))))
+      (let* ((host (file-remote-p (claude-code-session-transcript session)))
              (runner (gethash id (claude-code--running host))))
         (cond
          ((bufferp runner)
@@ -1326,15 +1147,6 @@ already runs ID, return its buffer."
          ((not (zerop (signal-process runner 'SIGTERM host)))
           (user-error "Could not signal process %d of session %s"
                       runner id))))))))
-
-(defun claude-code-detach (session)
-  "Close alive SESSION's buffer, leaving its detachable instance running."
-  (let ((buffer (claude-code--buffer session)))
-    (unless (plist-get (gethash buffer claude-code--managed) :detachable)
-      (user-error "Session %s is not detachable: closing it would kill it"
-                  (claude-code-session-id session)))
-    (let ((kill-buffer-query-functions nil))
-      (kill-buffer buffer))))
 
 (defun claude-code-delete (session)
   "Delete dead SESSION's transcript from disk."
@@ -1926,17 +1738,11 @@ The empty string is returned when TIME is nil."
     ('done (propertize "✓" 'face 'success 'help-echo "Turn finished"))
     ('error (propertize "✗" 'face 'error 'help-echo "Turn failed"))))
 
-(defconst claude-code--attachable-glyph
-  (propertize "⇄" 'help-echo "Detached instance: RET attaches it")
-  "The glyph following an attachable external session's status.")
-
 (defun claude-code--format-session (session usage now)
   "Return the column vector for SESSION.
 USAGE is (CPU . RSS) or nil.  NOW anchors the Active column's age."
   (let ((status (claude-code--status-display session))
-        (glyph (if (claude-code-session-holder session)
-                   claude-code--attachable-glyph
-                 (claude-code--turn-end-glyph session))))
+        (glyph (claude-code--turn-end-glyph session)))
     (vector (concat (propertize (car status) 'face (cdr status))
                     (and glyph (concat " " glyph)))
             (propertize (claude-code--format-relative-time
@@ -1977,8 +1783,7 @@ USAGE is (CPU . RSS) or nil.  NOW anchors the Active column's age."
 
 (defun claude-code--group-header (key sessions collapsed)
   "Return the header line for group KEY holding SESSIONS.
-A COLLAPSED group's header also counts the marks, turn ends and attachable
-sessions it hides."
+A COLLAPSED group's header also counts the marks and turn ends it hides."
   (let ((counts
          (when collapsed
            (cl-loop for (label . pred)
@@ -1988,8 +1793,7 @@ sessions it hides."
                          ("done" . ,(lambda (s)
                                       (eq (claude-code-session-turn-end s) 'done)))
                          ("error" . ,(lambda (s)
-                                       (eq (claude-code-session-turn-end s) 'error)))
-                         ("attachable" . ,#'claude-code-session-holder))
+                                       (eq (claude-code-session-turn-end s) 'error))))
                     for n = (seq-count pred sessions)
                     unless (zerop n) collect (format "%d %s" n label)))))
     (propertize (format "%s %s (%s)" (if collapsed "▸" "▾") (capitalize key)
@@ -2023,10 +1827,7 @@ sorts lowest."
   (let* ((session (gethash (car entry) claude-code--session-table))
          (turn-end (claude-code-session-turn-end session)))
     (list (claude-code--group-rank (claude-code--status-key session))
-          (cond ((claude-code-session-holder session) 2)
-                ((eq turn-end 'error) 0)
-                ((eq turn-end 'done) 1)
-                (t 3))
+          (pcase turn-end ('error 0) ('done 1) (_ 2))
           (- (claude-code--entry-time entry)))))
 
 (defun claude-code--status-less-p (a b)
@@ -2351,7 +2152,7 @@ A remote view out of sight is left as it is."
     (claude-code--redraw group)))
 
 (defun claude-code--visit-session (session display)
-  "Show SESSION's instance through DISPLAY, attaching or resuming it as needed.
+  "Show SESSION's instance through DISPLAY, resuming it as needed.
 The instance the row was drawn for is shown while it runs, even once it has
 moved onto another session."
   (let* ((drawn (claude-code-session-buffer session))
@@ -2361,15 +2162,9 @@ moved onto another session."
                   ((claude-code-session-alive-p session)
                    (user-error "Session %s has left Emacs; press g to refresh"
                                id))
-                  ((claude-code-session-holder session)
-                   (claude-code-attach claude-code--project id
-                                       (claude-code--session-display-name
-                                        session)))
                   (t (claude-code--resume
                       claude-code--project id
-                      (claude-code-session-worktree-binding session)
-                      (claude-code--detachable-default
-                       claude-code--project))))))
+                      (claude-code-session-worktree-binding session))))))
     (unless (and (eq buffer drawn)
                  (equal (plist-get (claude-code--instance-entry buffer) :session)
                         id))
@@ -2378,7 +2173,7 @@ moved onto another session."
 
 (defun claude-code-sessions-visit ()
   "Visit the session at point, preferring the selected window, or toggle a group.
-An attachable session is attached first, and a dead one resumed."
+A dead session is resumed first."
   (interactive nil claude-code-sessions-mode)
   (claude-code--ensure-sessions-mode)
   (if-let* ((session (claude-code--session-at-point)))
@@ -2387,7 +2182,7 @@ An attachable session is attached first, and a dead one resumed."
 
 (defun claude-code-sessions-visit-other-window ()
   "Visit the session at point in a window other than the selected one.
-An attachable session is attached first, and a dead one resumed."
+A dead session is resumed first."
   (interactive nil claude-code-sessions-mode)
   (claude-code--ensure-sessions-mode)
   (claude-code--visit-session (or (claude-code--session-at-point)
@@ -2447,16 +2242,6 @@ An attachable session is attached first, and a dead one resumed."
         (user-error "No running session selected")
       (when (claude-code--confirm "Kill" targets)
         (claude-code--act-on targets #'claude-code-kill "Killed")))))
-
-(defun claude-code-sessions-detach ()
-  "Detach the marked alive sessions, or the one at point."
-  (interactive nil claude-code-sessions-mode)
-  (claude-code--ensure-sessions-mode)
-  (claude-code--offer-refresh)
-  (let ((targets (claude-code--target-sessions 'alive)))
-    (if (null targets)
-        (user-error "No alive session selected")
-      (claude-code--act-on targets #'claude-code-detach "Detached"))))
 
 (defun claude-code-sessions-delete ()
   "Delete the marked dead sessions, or the one at point."
@@ -2640,7 +2425,6 @@ A point at the end stays at the end, and any other keeps its line and column."
   "TAB" #'claude-code-sessions-toggle-group
   "c"   #'claude-code-spawn-menu
   "k"   #'claude-code-sessions-kill
-  "x"   #'claude-code-sessions-detach
   "d"   #'claude-code-sessions-delete
   "r"   #'claude-code-sessions-rename
   "i"   #'claude-code-sessions-interrupt
@@ -2727,16 +2511,12 @@ for a project when the buffer has none."
                    (list (or (transient-scope) (claude-code--project-root))
                          (transient-args transient-current-command))
                  (list (claude-code--project-root))))
-  (let ((instance (apply #'claude-code-spawn
-                         root
-                         :name (transient-arg-value "--name=" args)
-                         :worktree (claude-code--args-worktree args)
-                         :model (transient-arg-value "--model=" args)
-                         :effort (transient-arg-value "--effort=" args)
-                         ;; Outside the menu, `claude-code-spawn' picks it.
-                         (and transient-current-command
-                              (list :detachable
-                                    (transient-arg-value "--detached" args))))))
+  (let ((instance (claude-code-spawn
+                   root
+                   :name (transient-arg-value "--name=" args)
+                   :worktree (claude-code--args-worktree args)
+                   :model (transient-arg-value "--model=" args)
+                   :effort (transient-arg-value "--effort=" args))))
     (claude-code--refresh-views (file-remote-p root))
     (claude-code--show (cdr instance))))
 
@@ -2782,14 +2562,12 @@ The empty value requests the one Claude names.")
                   nil nil initial-input history)))
     (if (equal choice claude-code--worktree-auto) "" choice)))
 
-(defun claude-code--seed-menu (obj worktree detached)
-  "Add requests for WORKTREE and DETACHED to the value menu OBJ opens with."
+(defun claude-code--seed-menu (obj worktree)
+  "Add a request for WORKTREE to the value menu OBJ opens with."
   ;; Unbound, `transient-init-value' falls back to the pinned or default value.
   (slot-makeunbound obj 'init-value)
   (transient-init-value obj)
-  (oset obj value (append (and worktree (list (concat "--worktree=" worktree)))
-                          (and detached (list "--detached"))
-                          (oref obj value))))
+  (oset obj value (cons (concat "--worktree=" worktree) (oref obj value))))
 
 ;;;###autoload (autoload 'claude-code-spawn-menu "claude-code" nil t)
 (transient-define-prefix claude-code-spawn-menu ()
@@ -2803,21 +2581,17 @@ The empty value requests the one Claude names.")
     :allow-empty t
     :unsavable t)
    ("-m" "Model" "--model=" :choices ("opus" "sonnet" "haiku" "fable"))
-   ("-e" "Effort" "--effort=" :choices ("low" "medium" "high" "xhigh" "max"))
-   ;; Seeded from `claude-code-detachable' per invocation.
-   ("-d" "Detached" "--detached" :unsavable t)]
+   ("-e" "Effort" "--effort=" :choices ("low" "medium" "high" "xhigh" "max"))]
   ["Create"
    ("c" "New session" claude-code--spawn-session)]
   (interactive)
-  (pcase-let* ((`(,root . ,worktree) (claude-code--current-project))
-               (detached (claude-code--detachable-default root)))
+  (pcase-let ((`(,root . ,worktree) (claude-code--current-project)))
     ;; `:init-value' outranks a value pinned with `transient-set'.
     (apply #'transient-setup 'claude-code-spawn-menu nil nil
            :scope root
-           (and (or worktree detached)
+           (and worktree
                 (list :init-value
-                      (lambda (obj)
-                        (claude-code--seed-menu obj worktree detached)))))))
+                      (lambda (obj) (claude-code--seed-menu obj worktree)))))))
 
 ;;;###autoload
 (defun claude-code-sessions ()

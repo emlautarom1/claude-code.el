@@ -12,7 +12,7 @@ Emacs orchestration tool for the Claude Code CLI. `DESIGN.md` holds the concepts
 - **Keep IO low:** read only the data that it's actually needed, share it across calls, and avoid re-reading data that has not changed. This is particularly important when evaluating projects over TRAMP.
 - **Don't add timers, polling, caches, advice, or files of our own** (temp, journal or marker files). If only such a design is accurate present it to the user and ask for confirmation first.
 - **No new concepts.** Reuse an existing identifier, term or mechanism before adding one, and prefer one mechanism for local and remote hosts over one each.
-- **Design for the expected case.** These hold and need no guards, tests or docs: PIDs are not reused; a resolved CLI launches; a session runs in at most one instance; a dtach socket has at most one client; hosts run Linux, and remote ones are reached by TRAMP over SSH. Ask before handling any other edge case.
+- **Design for the expected case.** These hold and need no guards, tests or docs: PIDs are not reused; a resolved CLI launches; a session runs in at most one instance; hosts run Linux, and remote ones are reached by TRAMP over SSH. Ask before handling any other edge case.
 
 ## Tests
 
