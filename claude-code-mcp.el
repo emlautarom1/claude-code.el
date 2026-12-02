@@ -28,6 +28,12 @@
   :group 'claude-code
   :prefix "claude-code-mcp-")
 
+(defcustom claude-code-mcp-enabled t
+  "When non-nil, local instances Emacs launches reach Emacs's MCP tools.
+Only an instance launched while this Emacs's server runs does."
+  :type 'boolean
+  :group 'claude-code-mcp)
+
 (defcustom claude-code-mcp-auto-approve t
   "When non-nil, local instances Emacs launches call Emacs's MCP tools unasked.
 Otherwise their permission mode decides each call."
@@ -389,10 +395,6 @@ It hands each JSON-RPC line to `claude-code-mcp-dispatch' through `emacsclient',
 naming its parent, the `claude' that started it, as the caller.  It exits once
 Emacs cannot be reached; Claude starts it again for its next call.")
 
-(defun claude-code--mcp-serialize (envelope)
-  "Serialize response ENVELOPE alist to a JSON string for the wire."
-  (json-serialize envelope))
-
 (defun claude-code-mcp-dispatch (request pid)
   "Answer REQUEST, a base64 JSON-RPC message from the `claude' whose PID is PID.
 Return the response as base64 JSON, or nil for a notification.  It never
@@ -406,59 +408,23 @@ signals or quits."
                       ((error quit) "")))))
     (base64-encode-string
      (condition-case nil
-         (claude-code--mcp-serialize response)
+         (json-serialize response)
        ((error quit)
-        (claude-code--mcp-serialize
+        (json-serialize
          (claude-code--mcp-error (alist-get 'id response) -32603
                                  "Internal error: unserializable response"))))
      t)))
 
-(defun claude-code--mcp-server-config ()
-  "Return the `mcpServers' entry that runs `claude-code-mcp-bridge'."
-  (list (cons 'type "stdio")
-        (cons 'command "sh")
-        (cons 'args (vector "-c" claude-code-mcp-bridge))))
-
-;;;###autoload
-(defun claude-code-mcp-install ()
-  "Register the Emacs MCP server at Claude's user scope.
-It replaces any user-scope server of the same name in the config dir instances
-launch with."
-  (interactive)
-  ;; A buffer of its own, whose `process-environment' is Emacs's global one.
-  (with-temp-buffer
-    (with-environment-variables (("CLAUDE_CONFIG_DIR" (claude-code--config-env)))
-      (let* ((default-directory (expand-file-name "~/"))
-             (program (claude-code--resolve-executable claude-code-cli)))
-        ;; `mcp add-json' refuses a taken name; there may be nothing to remove.
-        (call-process program nil nil nil "mcp" "remove" "--scope" "user"
-                      claude-code--mcp-server-name)
-        (unless (eql 0 (call-process program nil t nil "mcp" "add-json"
-                                     "--scope" "user" claude-code--mcp-server-name
-                                     (claude-code--mcp-serialize
-                                      (claude-code--mcp-server-config))))
-          (error "Cannot register the MCP server: %s"
-                 (string-trim (buffer-string)))))))
-  (message "Registered the `%s' MCP server with Claude"
-           claude-code--mcp-server-name))
-
-(defvar claude-code--mcp-warned nil
-  "Non-nil once a launch has warned that this Emacs runs no server.")
+(defun claude-code--mcp-config ()
+  "Return the MCP config, as JSON, that runs `claude-code-mcp-bridge'."
+  (json-serialize
+   `((mcpServers (,(intern claude-code--mcp-server-name)
+                  (type . "stdio")
+                  (command . "sh")
+                  (args . ,(vector "-c" claude-code-mcp-bridge)))))))
 
 (defun claude-code--mcp-server-env ()
-  "Return the environment pointing `emacsclient' at this Emacs's server.
-The server need not run yet; the first call to find it not running warns."
-  (unless (or (process-live-p server-process) claude-code--mcp-warned)
-    (setq claude-code--mcp-warned t)
-    (display-warning
-     'claude-code-mcp
-     (if (server-running-p)
-         (format-message "Another Emacs's server holds the name `%s', so \
-instances launched here reach that Emacs's MCP tools; give this Emacs a \
-`server-name' of its own and start its server" server-name)
-       (substitute-command-keys
-        "No Emacs server is running, so instances cannot reach Emacs's MCP \
-tools until one starts; start it with \\[server-start]"))))
+  "Return the environment pointing `emacsclient' at this Emacs's server."
   (let ((file (expand-file-name server-name (if server-use-tcp
                                                 server-auth-dir
                                               server-socket-dir))))
@@ -468,12 +434,22 @@ tools until one starts; start it with \\[server-start]"))))
 
 (defun claude-code--mcp-wiring (buffer)
   "Return the CLI arguments and environment wiring BUFFER's instance to Emacs.
-The value is (ARGS . ENV), or nil when BUFFER's directory is remote."
-  (unless (file-remote-p (buffer-local-value 'default-directory buffer))
-    (cons (and claude-code-mcp-auto-approve
-               (list "--allowedTools"
-                     (concat "mcp__" claude-code--mcp-server-name)))
-          (claude-code--mcp-server-env))))
+The value is (ARGS . ENV), or nil when `claude-code-mcp-enabled' is nil,
+BUFFER's directory is remote, or this Emacs runs no server, which warns."
+  (when (and claude-code-mcp-enabled
+             (not (file-remote-p (buffer-local-value 'default-directory buffer))))
+    (if (process-live-p server-process)
+        (cons (cons (concat "--mcp-config=" (claude-code--mcp-config))
+                    (and claude-code-mcp-auto-approve
+                         (list "--allowedTools"
+                               (concat "mcp__" claude-code--mcp-server-name))))
+              (claude-code--mcp-server-env))
+      (display-warning
+       'claude-code-mcp
+       (substitute-command-keys
+        "This Emacs runs no server, so the instance cannot reach its MCP tools; \
+start one with \\[server-start], or turn off `claude-code-mcp-enabled'"))
+      nil)))
 
 (provide 'claude-code-mcp)
 ;;; claude-code-mcp.el ends here

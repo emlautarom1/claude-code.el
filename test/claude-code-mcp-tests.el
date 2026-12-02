@@ -435,34 +435,39 @@ against, and a directory inside a project starts at its root."
 
 (defmacro claude-code-mcp-tests--with-server-at (tcp dir &rest body)
   "Run BODY with this Emacs's server named `server' in DIR, over TCP when TCP.
-DIR is the socket dir, or the TCP server's file dir.  No server runs, and no
-launch has warned yet; `display-warning' pushes onto `warnings' instead."
+DIR is the socket dir, or the TCP server's file dir.  The server runs while
+`server-process' is live, which it is not yet, and warnings are dropped."
   (declare (indent 2))
   `(let ((server-use-tcp ,tcp)
          (server-name "server")
          (server-socket-dir ,dir)
          (server-auth-dir ,dir)
-         (server-process nil)
-         (claude-code--mcp-warned nil)
-         (warnings '()))
-     (cl-letf (((symbol-function 'display-warning)
-                (lambda (type message &rest _) (push (cons type message) warnings))))
-       ,@body)))
+         (server-process nil))
+     (cl-letf (((symbol-function 'display-warning) #'ignore))
+       (unwind-protect (progn ,@body)
+         (when server-process (delete-process server-process))))))
 
 (ert-deftest claude-code-mcp-test-launch-wiring ()
-  "A local instance is pointed at this Emacs's server, running yet or not."
+  "A local instance is wired to this Emacs's server while it runs and MCP is on."
   (cl-flet ((child-env (wiring name)
               (let ((process-environment (list "EMACS_SOCKET_NAME=/stale"
                                                "EMACS_SERVER_FILE=/stale")))
                 (claude-code--apply-env (cdr wiring))
-                (getenv name))))
+                (getenv name)))
+            (start-server ()
+              (setq server-process (make-pipe-process :name "cc-test-server"
+                                                      :noquery t))))
     (with-temp-buffer
       (pcase-dolist (`(,tcp ,dir ,named ,unset)
                      '((nil "/run/test/emacs/" "EMACS_SOCKET_NAME" "EMACS_SERVER_FILE")
                        (t "/home/test/server/" "EMACS_SERVER_FILE" "EMACS_SOCKET_NAME")))
         (claude-code-mcp-tests--with-server-at tcp dir
+          (should-not (claude-code--mcp-wiring (current-buffer)))
+          (start-server)
           (let* ((claude-code-mcp-auto-approve t)
                  (wiring (claude-code--mcp-wiring (current-buffer))))
+            (should (seq-find (lambda (arg) (string-prefix-p "--mcp-config=" arg))
+                              (car wiring)))
             (should (equal (child-env wiring named) (concat dir "server")))
             (should-not (child-env wiring unset))
             (should (equal (cadr (member "--allowedTools" (car wiring)))
@@ -470,11 +475,14 @@ launch has warned yet; `display-warning' pushes onto `warnings' instead."
           (let ((claude-code-mcp-auto-approve nil))
             (should-not (member "--allowedTools"
                                 (car (claude-code--mcp-wiring (current-buffer))))))))
-      ;; Its bridge would run on the remote host, where `emacs' is anyone's.
       (claude-code-mcp-tests--with-server-at nil "/run/test/emacs/"
-        (setq default-directory "/ssh:cc-test-host:/r/")
-        (should-not (claude-code--mcp-wiring (current-buffer)))
-        (should-not warnings)))))
+        (start-server)
+        (let ((claude-code-mcp-enabled nil))
+          (should-not (claude-code--mcp-wiring (current-buffer))))
+        ;; Its bridge would run on the remote host, where the socket means
+        ;; nothing.
+        (let ((default-directory "/ssh:cc-test-host:/r/"))
+          (should-not (claude-code--mcp-wiring (current-buffer))))))))
 
 ;;;; The bridge, end to end through a real Emacs server
 
@@ -498,16 +506,26 @@ still allows; BODY is skipped when no server can start."
        (ignore-errors (server-start t t))
        (delete-directory server-auth-dir t))))
 
-(defun claude-code-mcp-tests--bridge (env)
-  "Run the registered MCP server with the cells of ENV set; return its process.
-ENV holds cells as `claude-code--apply-env' takes them.  What the bridge
-writes to stdout collects in its process buffer, its stderr apart."
-  (let* ((config (claude-code--mcp-server-config))
+(defun claude-code-mcp-tests--bridge (wiring &rest env)
+  "Run the MCP server WIRING configures, as Claude would; return its process.
+WIRING is what `claude-code--mcp-wiring' returns.  The bridge runs with the
+environment WIRING sets, and the cells of ENV on top.  What it writes to stdout
+collects in its process buffer, its stderr apart."
+  (let* ((config (alist-get (intern claude-code--mcp-server-name)
+                            (alist-get 'mcpServers
+                                       (json-parse-string
+                                        (string-remove-prefix
+                                         "--mcp-config="
+                                         (seq-find (lambda (arg)
+                                                     (string-prefix-p
+                                                      "--mcp-config=" arg))
+                                                   (car wiring)))
+                                        :object-type 'alist))))
          (stderr (generate-new-buffer " *cc-mcp-bridge-stderr*"))
          (process-environment
           (append (mapcar (pcase-lambda (`(,name . ,value))
                             (if value (concat name "=" value) name))
-                          env)
+                          (append env (cdr wiring)))
                   process-environment))
          (bridge (make-process :name "cc-mcp-bridge"
                                :buffer (generate-new-buffer " *cc-mcp-bridge*")
@@ -543,8 +561,8 @@ an `id'."
     (mapcar (lambda (line) (json-parse-string line :object-type 'alist))
             (nthcdr before (claude-code-mcp-tests--bridge-lines bridge)))))
 
-(ert-deftest claude-code-mcp-test-registered-bridge ()
-  "The registered MCP server carries a session's calls to this Emacs and back.
+(ert-deftest claude-code-mcp-test-wired-bridge ()
+  "The MCP server a launch wires carries a session's calls to this Emacs and back.
 Its caller is its parent, working where its sessions/ file says or else where
 the bridge started.  Once Emacs is gone it exits silently on the next message."
   (skip-unless (executable-find "emacsclient"))
@@ -554,8 +572,8 @@ the bridge started.  Once Emacs is gone it exits silently on the next message."
                                  (make-temp-file "cc-mcp-cwd" t)))
              (cwd default-directory)
              (bridge (claude-code-mcp-tests--bridge
-                      (cons '("ALTERNATE_EDITOR" . "echo")
-                            (claude-code--mcp-server-env))))
+                      (claude-code--mcp-wiring (current-buffer))
+                      '("ALTERNATE_EDITOR" . "echo")))
              (call-eval (lambda (id code)
                           (claude-code-mcp-tests--request
                            "tools/call" id
@@ -659,7 +677,7 @@ Spawned named, in a new worktree, it reports the PID Ghostel runs it under,
 reaches this Emacs's MCP server under that PID, and works in its worktree.  A
 long rename lands even when Claude reads the command and its RET in one go,
 which stopping the instance across the send forces.  The instance gets only
-the MCP entry `claude-code-mcp-install' registers."
+the MCP server its launch wires."
   (skip-unless (getenv "CLAUDE_CODE_INTEGRATION"))
   (require 'ghostel)
   (let* ((root (directory-file-name (expand-file-name default-directory)))
@@ -673,17 +691,10 @@ the MCP entry `claude-code-mcp-install' registers."
                                              request)))
                                "initialize")
                     (setq initialized caller))))
-         (config (make-temp-file
-                  "cc-mcp-config" nil ".json"
-                  (json-serialize
-                   (list (cons 'mcpServers
-                               (list (cons (intern claude-code--mcp-server-name)
-                                           (claude-code--mcp-server-config))))))))
          (wrapper (make-temp-file
                    "cc-claude" nil nil
-                   (format "#!/bin/sh\nexec %s --strict-mcp-config --mcp-config %s \"$@\"\n"
-                           (shell-quote-argument (executable-find claude-code-cli))
-                           (shell-quote-argument config))))
+                   (format "#!/bin/sh\nexec %s --strict-mcp-config \"$@\"\n"
+                           (shell-quote-argument (executable-find claude-code-cli)))))
          (claude-code-cli wrapper)
          ;; A server of this Emacs's own, which the launch points the instance at.
          (server-name (format "cc-mcp-integration-%d" (emacs-pid)))
@@ -768,7 +779,6 @@ the MCP entry `claude-code-mcp-install' registers."
           ;; worktree.
           (claude-code-tests--await (lambda () (not (process-attributes pid))) 5))
         (ignore-errors (server-start t t))
-        (delete-file config)
         (delete-file wrapper)
         (when (and id cwd)
           (let* ((dir (claude-code-tests--project-dir cwd))

@@ -17,6 +17,10 @@
 (defvar ghostel-kill-buffer-on-exit)
 (defvar ghostel-pre-spawn-hook nil)
 
+;; Turned off by integration tests that run no Emacs server, where every launch
+;; would warn.
+(defvar claude-code-mcp-enabled)
+
 ;; `claude-code-instance-mode' needs both.  Each yields to Ghostel's own when an
 ;; integration test loads it later: `defun' redefines, and Ghostel fills this
 ;; map in place.  A `define-derived-mode' would also define `ghostel-mode-map',
@@ -2925,6 +2929,7 @@ and a transcript as the CLI would, then sleeps under its PID."
            (cli (expand-file-name "claude" dir))
            (claude-code-cli cli)
            (claude-code-config-dir (expand-file-name "config" dir))
+           (claude-code-mcp-enabled nil)
            (process-environment
             (append (list (concat "XDG_RUNTIME_DIR=" root)
                           (concat "CC_ENC=" (claude-code--encode-cwd root)))
@@ -3041,6 +3046,7 @@ leaves behind a session with a transcript."
   (skip-unless (getenv "CLAUDE_CODE_INTEGRATION"))
   (require 'ghostel)
   (let* ((root (directory-file-name (expand-file-name default-directory)))
+         (claude-code-mcp-enabled nil)
          (ids '())
          buffer pid)
     (cl-labels ((row-of (id)

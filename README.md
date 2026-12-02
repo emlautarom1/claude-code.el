@@ -69,9 +69,9 @@ An instance that finishes a turn, waits on you or fails raises a desktop notific
 
 ## Emacs as an MCP server
 
-Run `M-x claude-code-mcp-install` once to register Emacs as the `emacs` MCP server for every local `claude`. `claude mcp remove --scope user emacs`, run with the same `CLAUDE_CONFIG_DIR`, unregisters it. A `claude` started while the Emacs server is down has no Emacs tools until `/mcp` reconnects it.
+Each local instance Emacs launches while its Emacs server runs gets Emacs as the `emacs` MCP server; a launch with no server running warns and goes without. `claude-code-mcp-enabled` set to nil launches every instance without it, which an enterprise MCP config requires, since Claude then refuses to start with it. Claude's `/mcp` turns it off for one project. An instance keeps the server across a restart of the Emacs server under the same name, unless it calls Emacs while the server is down; `/mcp` then reconnects it.
 
-> **Warning:** `claude-code-mcp-auto-approve` is on by default, so every local instance Emacs launches can run arbitrary Elisp in your Emacs without asking, and so can any instance started through the server, whoever asked for it. Set it to nil to leave each call to Claude's permission mode, or unregister the server.
+> **Warning:** `claude-code-mcp-auto-approve` is on by default, so every local instance Emacs launches can run arbitrary Elisp in your Emacs without asking, and so can any instance started through the server, whoever asked for it. Set it to nil to leave each call to Claude's permission mode, or set `claude-code-mcp-enabled` to nil.
 
 ## Programmatic use
 

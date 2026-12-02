@@ -14,7 +14,7 @@ Terms follow Claude Code's own vocabulary where it has one, and each term has on
 - **Project**: a `project.el` project, with a view of its own listing the sessions that work in it.
 - **Worktree session**: a session Claude runs in one of the git worktrees it keeps inside a project.
 - **Config dir**: where Claude keeps its state on a host.
-- **MCP server**: Emacs serving tools to every local `claude`, so Claude can act on the user's live Emacs.
+- **MCP server**: Emacs serving tools to the local instances it launches, so Claude can act on the user's live Emacs.
 
 ## Architecture
 
@@ -24,7 +24,7 @@ The core has adapters, a model, operations, notifications and a view.
 
 **Model and view.** Every capability is a plain Elisp function usable without the UI. The view is a thin layer over them, and nothing below it calls into it. Safety checks live below the view, so they hold for every caller.
 
-**Adapters.** Each external source has its own adapter, which hands plain data to a model the package owns: Claude's state in the config dir, the status records Ghostel keeps for an instance, and `dtach`. Claude's on-disk state is undocumented and changes between releases, so a change there is fixed in one adapter. Claude's configuration is changed only through the CLI's own commands.
+**Adapters.** Each external source has its own adapter, which hands plain data to a model the package owns: Claude's state in the config dir, the status records Ghostel keeps for an instance, and `dtach`. Claude's on-disk state is undocumented and changes between releases, so a change there is fixed in one adapter.
 
 **Dependencies.** As few as possible. A new one needs a reason no built-in library can answer.
 
@@ -62,7 +62,7 @@ The column shows only the worktree Claude records for a session, never where its
 
 ## The MCP server
 
-The server rides on the Emacs server. It is registered once in Claude's user configuration, and each `claude` reaches Emacs through a small stdio bridge that calls `emacsclient`, so instances Emacs did not start, or that outlived it, reach it too. It needs no dependency or port of its own.
+The server rides on the Emacs server. Each local instance Emacs launches while its Emacs server runs is handed, on its command line, a small stdio bridge that calls `emacsclient`. The bridge holds no connection, so an instance that outlives Emacs reaches the next Emacs serving under the same name.
 
 A tool call runs in the working directory of the session that made it. That directory is context for the tool, not a sandbox. Calls run inside the user's Emacs, so a long one stalls the editor and every other caller until it returns.
 
@@ -72,8 +72,8 @@ The server trusts every process running as the user, and nothing else. Any reque
 
 - It is reachable by exactly what reaches the Emacs server: web pages and other local users are kept out, while anything running as the user is not, and could already run Elisp through `emacsclient`.
 - Claude Code's sandbox can keep the commands Claude runs off the Emacs socket, but not the model, which reaches Emacs through the tools.
-- The registration reaches every `claude` sharing the config dir, including one started in an untrusted repository.
+- An instance is wired whatever repository it works in, an untrusted one included.
 - The caller a request names only picks the directory the call runs in. It authenticates nothing.
 - Auto-approval pre-authorizes every tool for the instances Emacs launches, and a tool can launch one for any caller. A `claude` that prompts per call is therefore one approved launch away from an instance running Elisp unprompted, out of sight. Nothing caps instances launching instances.
-- An instance on a remote host is not wired to Emacs. Its bridge would run on that host, where the Emacs socket means nothing, and auto-approving an `emacs` server there would approve whatever that host calls by the name.
+- An instance on a remote host is not wired to Emacs. Its bridge would run on that host, where the Emacs socket means nothing.
 - Work on another host, in a container or under another user stays out of reach only while it cannot see the user's Emacs socket directory.
