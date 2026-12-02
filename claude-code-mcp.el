@@ -393,7 +393,8 @@ done"
   "The stdio MCP server Claude runs to reach Emacs, an sh script.
 It hands each JSON-RPC line to `claude-code-mcp-dispatch' through `emacsclient',
 naming its parent, the `claude' that started it, as the caller.  It exits once
-Emacs cannot be reached; Claude starts it again for its next call.")
+Emacs cannot be reached, and Claude has no Emacs tools until `/mcp' reconnects
+it.")
 
 (defun claude-code-mcp-dispatch (request pid)
   "Answer REQUEST, a base64 JSON-RPC message from the `claude' whose PID is PID.
