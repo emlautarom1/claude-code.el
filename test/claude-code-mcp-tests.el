@@ -771,7 +771,8 @@ the MCP server its launch wires."
         (unless cwd
           (setq cwd (and pid (ignore-errors (claude-code--pid-cwd pid)))))
         (when (buffer-live-p buffer)
-          (let ((kill-buffer-query-functions nil)) (kill-buffer buffer)))
+          (with-current-buffer buffer
+            (let ((kill-buffer-query-functions nil)) (kill-buffer))))
         (when (and pid (process-attributes pid))
           (ignore-errors (signal-process pid 'SIGCONT))
           (ignore-errors (signal-process pid 'SIGKILL))

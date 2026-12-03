@@ -1152,8 +1152,10 @@ Refuses a session a `claude' outside Emacs runs."
   (let ((id (claude-code-session-id session)))
     (cond
      ((claude-code-session-alive-p session)
-      (let ((kill-buffer-query-functions nil))
-        (kill-buffer (claude-code--buffer session))))
+      ;; Ghostel queries from the buffer's own value of the hook.
+      (with-current-buffer (claude-code--buffer session)
+        (let ((kill-buffer-query-functions nil))
+          (kill-buffer))))
      ((not (claude-code-session-external-p session))
       (user-error "Session %s is not running" id))
      (t

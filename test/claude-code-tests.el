@@ -2515,7 +2515,8 @@ FIRED counts `claude-code-last-instance-exit-hook' runs.  The pty runs `cat'."
                   (claude-code--register "pty-id" ,buffer "/tmp" nil)
                   ,@body)
          (when (buffer-live-p ,buffer)
-           (let ((kill-buffer-query-functions nil)) (kill-buffer ,buffer)))))))
+           (with-current-buffer ,buffer
+             (let ((kill-buffer-query-functions nil)) (kill-buffer))))))))
 
 (ert-deftest claude-code-test-integration-instance-exit ()
   "A real terminal's instance retires once, whether buffer or process ends first.
@@ -2648,7 +2649,8 @@ leaves behind a session with a transcript."
                 (should-not (file-exists-p
                              (claude-code-session-transcript gone))))))
         (when (buffer-live-p buffer)
-          (let ((kill-buffer-query-functions nil)) (kill-buffer buffer)))
+          (with-current-buffer buffer
+            (let ((kill-buffer-query-functions nil)) (kill-buffer))))
         (when (and pid (process-attributes pid))
           (ignore-errors (signal-process pid 'SIGKILL)))
         (dolist (id ids)
