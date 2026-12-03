@@ -39,6 +39,7 @@
 (declare-function tramp-dissect-file-name "tramp" (name &optional nodefault))
 (declare-function tramp-file-name-equal-p "tramp" (vec1 vec2))
 (defvar ghostel-kill-buffer-on-exit)
+(defvar ghostel-query-before-killing)
 (defvar ghostel-buffer-name-function)
 (defvar ghostel-notification-functions)
 (defvar ghostel-program-status)
@@ -836,6 +837,20 @@ A `ghostel-program-status-functions' entry taking RECORD-ID, OLD and NEW."
               ((not (claude-code--entry-host entry))))
     (claude-code--sessions-changed)))
 
+(defcustom claude-code-query-before-killing t
+  "Non-nil to confirm killing an instance that works or waits on the user."
+  :type 'boolean)
+
+(defun claude-code--guard-exit (record-id _old new)
+  "Have Emacs confirm killing this instance while it works or waits on the user.
+A `ghostel-program-status-functions' entry taking RECORD-ID, OLD and NEW."
+  (when-let* (((string-empty-p record-id))
+              (proc (claude-code--session-process (current-buffer))))
+    (set-process-query-on-exit-flag
+     proc (and claude-code-query-before-killing
+               (memq (plist-get new :state) '(working blocked))
+               (not (eq ghostel-query-before-killing t))))))
+
 (defconst claude-code--pid-report "claude-code-pid"
   "The `ghostel-eval-cmds' name an instance's launch wrapper reports under.")
 
@@ -878,6 +893,7 @@ A `ghostel-program-status-functions' entry taking RECORD-ID, OLD and NEW."
             90 t)
   (add-hook 'ghostel-program-status-functions #'claude-code--on-root-status
             90 t)
+  (add-hook 'ghostel-program-status-functions #'claude-code--guard-exit 90 t)
   (setq-local vc-deduce-backend-nonvc-modes t))
 
 (defun claude-code--new-uuid ()
@@ -898,6 +914,9 @@ A `ghostel-program-status-functions' entry taking RECORD-ID, OLD and NEW."
 (defun claude-code--on-buffer-kill ()
   "Unregister the instance hosted in the buffer being killed."
   (when-let* ((entry (gethash (current-buffer) claude-code--managed)))
+    ;; Ghostel's native terminal outlives its buffer until `claude' exits.
+    (when ghostel--process
+      (set-process-query-on-exit-flag ghostel--process nil))
     (remhash (current-buffer) claude-code--managed)
     (when (zerop (hash-table-count claude-code--managed))
       (run-hook-wrapped 'claude-code-last-instance-exit-hook

@@ -57,12 +57,15 @@ Instance buffers are in `claude-code-instance-mode`: a `display-buffer-alist` en
 
 An instance buffer's `default-directory` follows the directory Claude works in, so `C-x p`, `C-x v` and Magit act on the session's worktree.
 
+While Claude works or waits on you, killing its buffer or exiting Emacs asks for confirmation.
+
 An instance that finishes a turn, waits on you or fails raises a desktop notification, unless it is on screen in a focused frame. Clicking it goes to the instance, and it closes once you see the instance or deal with what it announced. While a local instance runs a background shell task, such as a dev server, its finished turns raise no notification.
 
 ## Options
 
 - `claude-code-renderer` forces Claude's `inline` or `fullscreen` renderer over its `tui` setting.
 - `claude-code-notify-function` replaces the notification handler; nil turns notifications off.
+- `claude-code-query-before-killing` non-nil asks before killing an instance that works or waits on you.
 
 ## Emacs as an MCP server
 

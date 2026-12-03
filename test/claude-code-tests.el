@@ -21,12 +21,14 @@
 ;; would warn.
 (defvar claude-code-mcp-enabled)
 
-;; `claude-code-instance-mode' needs both.  Each yields to Ghostel's own when an
-;; integration test loads it later: `defun' redefines, and Ghostel fills this
-;; map in place.  A `define-derived-mode' would also define `ghostel-mode-map',
-;; which Ghostel's `defvar-keymap' would then leave empty.
+;; `claude-code-instance-mode' needs the map and the mode, and its status hook
+;; the option.  Each yields to Ghostel's own when an integration test loads it
+;; later: `defun' redefines, Ghostel fills this map in place, and the option
+;; holds Ghostel's default.  A `define-derived-mode' would also define
+;; `ghostel-mode-map', which Ghostel's `defvar-keymap' would then leave empty.
 (unless (featurep 'ghostel)
   (defvar ghostel-semi-char-mode-map (make-sparse-keymap))
+  (defvar ghostel-query-before-killing 'auto)
   (defun ghostel-mode ()
     "Stand-in for Ghostel's major mode."
     (kill-all-local-variables)
@@ -1383,6 +1385,7 @@ A remote instance sharing its PID is neither followed nor reported."
                   (with-current-buffer buffer
                     (claude-code-instance-mode)
                     (setq-local ghostel--last-directory nil
+                                ghostel--process nil
                                 ghostel-program-status nil)
                     (setq default-directory dir)))
                 ;; No instance has reported PID 4242 yet.
