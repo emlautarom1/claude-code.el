@@ -1740,18 +1740,17 @@ When several do, the one left most recently."
     ('external (cons "external" 'font-lock-comment-face))
     ('dead (cons "dead" 'shadow))))
 
-(defun claude-code--format-relative-time (time now)
-  "Return a compact age string for TIME relative to NOW.
-The empty string is returned when TIME is nil."
+(defun claude-code--format-time (time now)
+  "Return TIME as a date and time relative to NOW, or \"\" when TIME is nil."
   (if (null time)
       ""
-    (let ((secs (max 0 (floor (- (float-time now)
-                                 (float-time time))))))
-      (cond ((< secs 60) (format "%ds" secs))
-            ((< secs 3600) (format "%dm" (/ secs 60)))
-            ((< secs 86400) (format "%dh" (/ secs 3600)))
-            ((< secs 604800) (format "%dd" (/ secs 86400)))
-            (t (format "%dw" (/ secs 604800)))))))
+    (format-time-string
+     (pcase (- (time-to-days now) (time-to-days time))
+       (0 "Today, %H:%M")
+       (1 "Yesterday, %H:%M")
+       ((pred (> 183)) "%b %d, %H:%M")
+       (_ "%b %d, %Y"))
+     time)))
 
 (defun claude-code--turn-end-glyph (session)
   "Return the glyph for SESSION's turn end, or nil for none."
@@ -1761,12 +1760,12 @@ The empty string is returned when TIME is nil."
 
 (defun claude-code--format-session (session usage now)
   "Return the column vector for SESSION.
-USAGE is (CPU . RSS) or nil.  NOW anchors the Active column's age."
+USAGE is (CPU . RSS) or nil.  NOW anchors the Active column's dates."
   (let ((status (claude-code--status-display session))
         (glyph (claude-code--turn-end-glyph session)))
     (vector (concat (propertize (car status) 'face (cdr status))
                     (and glyph (concat " " glyph)))
-            (propertize (claude-code--format-relative-time
+            (propertize (claude-code--format-time
                          (claude-code-session-last-active session) now)
                         'face 'shadow)
             (propertize (string-limit (claude-code-session-id session) 8)
@@ -2427,7 +2426,7 @@ A point at the end stays at the end, and any other keeps its line and column."
   (setq-local tabulated-list-printer #'claude-code--print-entry)
   (setq-local tabulated-list-format
               (vector (list "Status" 10 #'claude-code--status-less-p)
-                      (list "Active" 8 #'claude-code--time-less-p :right-align t)
+                      (list "Active" 16 #'claude-code--time-less-p :right-align t)
                       '("Id" 9 t)
                       '("Worktree" 14 t)
                       (list "CPU%" 6 (claude-code--num-sorter #'car)
