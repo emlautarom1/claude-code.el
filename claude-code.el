@@ -1765,14 +1765,14 @@ USAGE is (CPU . RSS) or nil.  NOW anchors the Active column's dates."
         (glyph (claude-code--turn-end-glyph session)))
     (vector (concat (propertize (car status) 'face (cdr status))
                     (and glyph (concat " " glyph)))
+            (if usage (propertize (format "%.1f" (car usage)) 'face 'shadow) "")
+            (if usage (propertize (format "%dM" (/ (cdr usage) 1024)) 'face 'shadow) "")
+            (propertize (string-limit (claude-code-session-id session) 8)
+                        'face 'shadow)
             (propertize (claude-code--format-time
                          (claude-code-session-last-active session) now)
                         'face 'shadow)
-            (propertize (string-limit (claude-code-session-id session) 8)
-                        'face 'shadow)
             (or (claude-code-session-worktree session) "")
-            (if usage (format "%.1f" (car usage)) "")
-            (if usage (format "%dM" (/ (cdr usage) 1024)) "")
             (claude-code--session-display-name session))))
 
 ;;;;; Grouping
@@ -2426,13 +2426,15 @@ A point at the end stays at the end, and any other keeps its line and column."
   (setq-local tabulated-list-printer #'claude-code--print-entry)
   (setq-local tabulated-list-format
               (vector (list "Status" 10 #'claude-code--status-less-p)
-                      (list "Active" 16 #'claude-code--time-less-p :right-align t)
-                      '("Id" 9 t)
-                      '("Worktree" 14 t)
                       (list "CPU%" 6 (claude-code--num-sorter #'car)
                             :right-align t)
                       (list "Mem" 8 (claude-code--num-sorter #'cdr)
                             :right-align t)
+                      '("Id" 9 t)
+                      (list "Active" 16 #'claude-code--time-less-p :right-align t)
+                      ;; Before a left-aligned column, so every name is cut
+                      ;; at this width.
+                      '("Worktree" 25 t)
                       ;; Last, so it fills the remaining width untruncated.
                       '("Name" 26 t)))
   ;; A fresh list: `tabulated-list' reverses a sort by mutating its key.
