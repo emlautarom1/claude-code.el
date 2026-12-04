@@ -40,6 +40,7 @@ Put `claude-code.el` and `claude-code-mcp.el` on your `load-path` and `(require 
 | `s` | send a line of text to the alive session at point |
 | `t` | show the session's transcript beside the view |
 | `v` | show the VC status of the session's tree |
+| `w` | copy the ids of the marked sessions, or of the one at point |
 | `m` / `u` | mark / unmark |
 | `G` | group by liveness or by status |
 | `(` | hide or show the CPU%, Mem, Id and Active columns |
@@ -53,7 +54,8 @@ Instance buffers are in `claude-code-instance-mode`: a `display-buffer-alist` en
 ```elisp
 (use-package claude-code
   :bind (:map claude-code-instance-mode-map
-              ("C-c C-k" . claude-code-sessions)))
+              ("C-c C-k" . claude-code-sessions)
+              ("C-c C-w" . claude-code-copy-session-id-as-kill)))
 ```
 
 An instance buffer's `default-directory` follows the directory Claude works in, so `C-x p`, `C-x v` and Magit act on the session's worktree.

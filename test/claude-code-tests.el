@@ -960,10 +960,10 @@ it can be deleted."
               (should-not (file-exists-p
                            (claude-code-session-transcript abandoned))))))))))
 
-(ert-deftest claude-code-test-remote-instance-answers-from-the-last-query ()
+(ert-deftest claude-code-test-remote-instance-answers-hooks-from-the-last-query ()
   "What hooks ask of a remote instance comes from the last query, not its host.
 The status that query read is as stale, so a `shell' one holds back no
-announcement."
+announcement.  Copying its session id, which the user asks for, reads the host."
   (claude-code-tests--with-scratch-fixtures
     (claude-code-tests--with-managed-buffer (buf 70)
       (let ((tramp-remote-process-environment
@@ -998,9 +998,12 @@ announcement."
                     (should (equal (claude-code-session-status s) "shell")))
                   (claude-code--announce buf 'done 1000.0)
                   (should (= announced 1))
+                  (claude-code-tests--write-session-file 70 "cleared")
+                  (let (kill-ring kill-ring-yank-pointer interprogram-cut-function)
+                    (with-current-buffer buf (claude-code-copy-session-id-as-kill))
+                    (should (equal (car kill-ring) "cleared")))
                   ;; Once a query sees a `/clear', the session left behind lends
                   ;; the new one nothing.
-                  (claude-code-tests--write-session-file 70 "cleared")
                   (claude-code-project-sessions root)
                   (let ((s (claude-code--instance-session buf)))
                     (should (equal (claude-code-session-id s) "cleared"))
@@ -2365,7 +2368,8 @@ Claude built resolves to its parent, naming the worktree."
   "Batch commands act only on marks their operation accepts, and consume them.
 A declined confirmation acts on nothing.  A refusal leaves its mark armed
 without ending the batch; a real fault ends it.  A mark follows an instance
-onto its next session and never outlives its row."
+onto its next session and never outlives its row.  Copying takes every
+marked session's id."
   (let* ((instance (generate-new-buffer " *cc-instance*"))
          (view (generate-new-buffer " *cc-view*"))
          ;; A worktree's sessions belong to two roots, so a view of the
@@ -2433,6 +2437,9 @@ onto its next session and never outlives its row."
               (claude-code-sessions-refresh)
               (should (equal (funcall ids 'alive) '("a" "i2")))
               (should (equal (funcall ids 'dead) '("d" "e" "f")))
+              (let (kill-ring kill-ring-yank-pointer interprogram-cut-function)
+                (claude-code-copy-session-id-as-kill)
+                (should (equal (sort (split-string (car kill-ring))) (funcall ids))))
               (setq confirm nil)
               (claude-code-sessions-kill)
               (claude-code-sessions-delete)

@@ -2403,6 +2403,32 @@ A point at the end stays at the end, and any other keeps its line and column."
   (add-hook 'change-major-mode-hook #'claude-code--transcript-abandon nil t)
   (add-hook 'kill-buffer-hook #'claude-code--transcript-abandon nil t))
 
+(defun claude-code-copy-session-id-as-kill ()
+  "Copy the id of this buffer's session to the kill ring.
+In a sessions view, copy the ids of the marked sessions, or of the one at point."
+  (interactive nil claude-code-sessions-mode claude-code-transcript-mode
+               claude-code-instance-mode)
+  (let ((ids (cond
+              ((derived-mode-p 'claude-code-sessions-mode)
+               (mapconcat #'claude-code-session-id
+                          (or (claude-code--target-sessions)
+                              (user-error "No session on this line"))
+                          " "))
+              ((derived-mode-p 'claude-code-transcript-mode)
+               (claude-code-session-id claude-code--transcript-session))
+              ((when-let* ((entry (gethash (current-buffer) claude-code--managed)))
+                 (if claude-code--pid
+                     ;; The registry is only as fresh as its last read.
+                     (or (plist-get (claude-code--pid-info
+                                     claude-code--pid
+                                     (claude-code--entry-host entry))
+                                    :session)
+                         (user-error "Could not read this instance's session"))
+                   (plist-get entry :session))))
+              (t (user-error "Not in a Claude buffer")))))
+    (kill-new ids)
+    (message "%s" ids)))
+
 ;;;;; Mode
 
 (defvar-keymap claude-code-sessions-mode-map
@@ -2419,6 +2445,7 @@ A point at the end stays at the end, and any other keeps its line and column."
   "s"   #'claude-code-sessions-send
   "t"   #'claude-code-sessions-transcript
   "v"   #'claude-code-sessions-vc
+  "w"   #'claude-code-copy-session-id-as-kill
   "m"   #'claude-code-sessions-mark
   "u"   #'claude-code-sessions-unmark
   "G"   #'claude-code-sessions-cycle-grouping
