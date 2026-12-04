@@ -1759,21 +1759,30 @@ When several do, the one left most recently."
     ('error (propertize "✗" 'face 'error 'help-echo "Turn failed"))))
 
 (defun claude-code--format-session (session usage now)
-  "Return the column vector for SESSION.
+  "Return SESSION's cells for the columns of `tabulated-list-format'.
 USAGE is (CPU . RSS) or nil.  NOW anchors the Active column's dates."
-  (let ((status (claude-code--status-display session))
-        (glyph (claude-code--turn-end-glyph session)))
-    (vector (concat (propertize (car status) 'face (cdr status))
-                    (and glyph (concat " " glyph)))
-            (if usage (propertize (format "%.1f" (car usage)) 'face 'shadow) "")
-            (if usage (propertize (format "%dM" (/ (cdr usage) 1024)) 'face 'shadow) "")
-            (propertize (string-limit (claude-code-session-id session) 8)
-                        'face 'shadow)
-            (propertize (claude-code--format-time
-                         (claude-code-session-last-active session) now)
-                        'face 'shadow)
-            (or (claude-code-session-worktree session) "")
-            (claude-code--session-display-name session))))
+  (let* ((status (claude-code--status-display session))
+         (glyph (claude-code--turn-end-glyph session))
+         (cells
+          `(("Status" . ,(concat (propertize (car status) 'face (cdr status))
+                                 (and glyph (concat " " glyph))))
+            ("CPU%" . ,(if usage
+                           (propertize (format "%.1f" (car usage)) 'face 'shadow)
+                         ""))
+            ("Mem" . ,(if usage
+                          (propertize (format "%dM" (/ (cdr usage) 1024))
+                                      'face 'shadow)
+                        ""))
+            ("Id" . ,(propertize (string-limit (claude-code-session-id session) 8)
+                                 'face 'shadow))
+            ("Active" . ,(propertize (claude-code--format-time
+                                      (claude-code-session-last-active session)
+                                      now)
+                                     'face 'shadow))
+            ("Worktree" . ,(or (claude-code-session-worktree session) ""))
+            ("Name" . ,(claude-code--session-display-name session)))))
+    (vconcat (mapcar (lambda (column) (cdr (assoc (car column) cells)))
+                     tabulated-list-format))))
 
 ;;;;; Grouping
 
@@ -2412,7 +2421,36 @@ A point at the end stays at the end, and any other keeps its line and column."
   "v"   #'claude-code-sessions-vc
   "m"   #'claude-code-sessions-mark
   "u"   #'claude-code-sessions-unmark
-  "G"   #'claude-code-sessions-cycle-grouping)
+  "G"   #'claude-code-sessions-cycle-grouping
+  "("   #'claude-code-sessions-hide-details-mode)
+
+(define-minor-mode claude-code-sessions-hide-details-mode
+  "Hide the CPU%, Mem, Id and Active columns of a sessions view."
+  :group 'claude-code
+  (unless (derived-mode-p 'claude-code-sessions-mode)
+    (error "Not a Claude sessions view"))
+  (setq tabulated-list-format (claude-code--view-format))
+  (unless (assoc (car tabulated-list-sort-key) (append tabulated-list-format nil))
+    (setq tabulated-list-sort-key (list "Status")))
+  (tabulated-list-init-header)
+  (claude-code--redraw))
+
+(defun claude-code--view-format ()
+  "Return the view's `tabulated-list-format', less the details while hidden."
+  (vconcat
+   (seq-remove
+    (lambda (column)
+      (and claude-code-sessions-hide-details-mode
+           (member (car column) '("CPU%" "Mem" "Id" "Active"))))
+    (list (list "Status" 10 #'claude-code--status-less-p)
+          (list "CPU%" 6 (claude-code--num-sorter #'car) :right-align t)
+          (list "Mem" 8 (claude-code--num-sorter #'cdr) :right-align t)
+          '("Id" 9 t)
+          (list "Active" 16 #'claude-code--time-less-p :right-align t)
+          ;; Before a left-aligned column, so every name is cut at this width.
+          '("Worktree" 25 t)
+          ;; Last, so it fills the remaining width untruncated.
+          '("Name" 26 t)))))
 
 (define-derived-mode claude-code-sessions-mode tabulated-list-mode "Claude Sessions"
   "Major mode listing the Claude Code sessions of a project.
@@ -2424,19 +2462,7 @@ A point at the end stays at the end, and any other keeps its line and column."
   (setq-local claude-code--collapsed (list "dead"))
   (setq-local tabulated-list-padding 2)
   (setq-local tabulated-list-printer #'claude-code--print-entry)
-  (setq-local tabulated-list-format
-              (vector (list "Status" 10 #'claude-code--status-less-p)
-                      (list "CPU%" 6 (claude-code--num-sorter #'car)
-                            :right-align t)
-                      (list "Mem" 8 (claude-code--num-sorter #'cdr)
-                            :right-align t)
-                      '("Id" 9 t)
-                      (list "Active" 16 #'claude-code--time-less-p :right-align t)
-                      ;; Before a left-aligned column, so every name is cut
-                      ;; at this width.
-                      '("Worktree" 25 t)
-                      ;; Last, so it fills the remaining width untruncated.
-                      '("Name" 26 t)))
+  (setq-local tabulated-list-format (claude-code--view-format))
   ;; A fresh list: `tabulated-list' reverses a sort by mutating its key.
   (setq-local tabulated-list-sort-key (list "Status"))
   ;; Not a function: `C-u -1 S' sorts this value directly.

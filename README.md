@@ -42,6 +42,7 @@ Put `claude-code.el` and `claude-code-mcp.el` on your `load-path` and `(require 
 | `v` | show the VC status of the session's tree |
 | `m` / `u` | mark / unmark |
 | `G` | group by liveness or by status |
+| `(` | hide or show the CPU%, Mem, Id and Active columns |
 | `g` | refresh |
 | `?` | list every key |
 
