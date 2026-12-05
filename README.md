@@ -48,7 +48,7 @@ Put `claude-code.el` and `claude-code-mcp.el` on your `load-path` and `(require 
 | `g` | refresh |
 | `?` | list every key |
 
-A row's status is followed by `✓` when its last turn finished or `✗` when it failed, until you type into the instance. On a row, the echo area shows Claude's message on the last turn, if it sent one, and the session's recap, the summary Claude writes while you are away from it.
+A row's status is followed by `✓` when its last turn finished or `✗` when it failed, until you select the instance or send it input (see `ghostel-status-auto-acknowledge`). On a row, the echo area shows Claude's message on the last turn, if it sent one, and the session's recap, the summary Claude writes while you are away from it.
 
 Instance buffers are in `claude-code-instance-mode`: a `display-buffer-alist` entry for `(derived-mode . claude-code-instance-mode)` decides where they open, and keys for them go in its map:
 
