@@ -2499,6 +2499,7 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
 (define-minor-mode claude-code-sessions-hide-details-mode
   "Hide the CPU%, Mem, Id and Active columns of a sessions view."
   :group 'claude-code
+  :interactive (claude-code-sessions-mode)
   (unless (derived-mode-p 'claude-code-sessions-mode)
     (error "Not a Claude sessions view"))
   (setq tabulated-list-format (claude-code--view-format))
