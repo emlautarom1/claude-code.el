@@ -2280,18 +2280,16 @@ A dead session is resumed first."
   (claude-code--redraw))
 
 (defun claude-code-sessions-transcript ()
-  "Show the transcript of the session at point beside the view."
+  "Show the transcript of the session at point in another window."
   (interactive nil claude-code-sessions-mode)
   (claude-code--ensure-sessions-mode)
   (display-buffer
    (claude-code--transcript-export
     (or (claude-code--session-at-point) (user-error "No session on this line"))
     claude-code--project)
-   '((display-buffer-reuse-window
-      display-buffer-reuse-mode-window
-      display-buffer-in-direction)
+   '((display-buffer-reuse-window display-buffer-reuse-mode-window)
      (mode . claude-code-transcript-mode)
-     (direction . right))))
+     (inhibit-same-window . t))))
 
 ;;;;; Transcripts
 

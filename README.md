@@ -39,7 +39,7 @@ Put `claude-code.el` and `claude-code-mcp.el` on your `load-path` and `(require 
 | `r` | rename the alive session at point |
 | `i` | interrupt the alive session at point |
 | `s` | send a line of text to the alive session at point |
-| `t` | show the session's transcript beside the view |
+| `t` | show the session's transcript in another window |
 | `v` | show the VC status of the session's tree |
 | `w` | copy the ids of the marked sessions, or of the one at point |
 | `m` / `u` | mark / unmark |
