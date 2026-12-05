@@ -42,7 +42,7 @@ A view lists a session when a person drove any part of it, from any Claude surfa
 
 ### Claude stays the authority
 
-A session is named only from its transcript, so live and dead sessions are named alike and the package stores no names. A transcript is shown as Claude's own export renders it; the package draws no conversation itself. Models, effort levels and worktree names reach the CLI as given, and the CLI judges them.
+A session is named only from its transcript, so live and dead sessions are named alike and the package stores no names. Its pull request is likewise the one Claude last linked it to, and the package never asks the forge about it. A transcript is shown as Claude's own export renders it; the package draws no conversation itself. Models, effort levels and worktree names reach the CLI as given, and the CLI judges them.
 
 ### Events, not polling
 

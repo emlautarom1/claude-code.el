@@ -341,6 +341,15 @@ Point is moved."
               ((not (string-empty-p text))))
     text))
 
+(defun claude-code--read-pr ()
+  "Return the pull request the current buffer's transcript last links, or nil.
+Point is moved."
+  (when-let* ((number (claude-code--json-line-field "\"pr-link\"" "prNumber"))
+              ((integerp number))
+              (url (claude-code--json-line-field "\"pr-link\"" "prUrl"))
+              ((stringp url)))
+    (cons number url)))
+
 (defun claude-code--read-transcript-fields (file)
   "Read FILE's transcript fields from disk."
   (with-temp-buffer
@@ -356,6 +365,8 @@ Point is moved."
           (claude-code--read-recap)
           :worktree-binding
           (claude-code--read-worktree-binding (file-remote-p file))
+          :pr
+          (claude-code--read-pr)
           :last-active
           ;; Not the mtime: Claude appends untimestamped metadata long after
           ;; the conversation's last activity.
@@ -383,7 +394,7 @@ Point is moved."
 (defun claude-code--project-transcripts (cwd)
   "Return transcript descriptors for project CWD and its worktrees.
 Each descriptor is a plist with keys :id, :interactive-p, :title, :last-prompt,
-:recap, :worktree-binding, :last-active and :transcript (absolute file)."
+:recap, :worktree-binding, :pr, :last-active and :transcript (absolute file)."
   (let* ((projects (claude-code--projects-dir (file-remote-p cwd)))
          (base (claude-code--encode-cwd cwd))
          (wt-prefix (concat base "--claude-worktrees-"))
@@ -431,12 +442,13 @@ the project's host, nil until reported.  STATUS is an alive session's \"idle\",
 \"busy\", \"waiting\" or \"shell\", with WAITING-FOR set while waiting.
 TURN-END is how its last turn ended, `done' or `error', with TURN-END-MESSAGE
 Claude's message on it, if any.  EXTERNAL-P is non-nil when a `claude' outside
-Emacs runs it.  TITLE, LAST-PROMPT, RECAP and LAST-ACTIVE come from the
-transcript, the file TRANSCRIPT, nil before Claude writes one.  WORKTREE names
+Emacs runs it.  TITLE, LAST-PROMPT, RECAP, PR and LAST-ACTIVE come from the
+transcript, the file TRANSCRIPT, nil before Claude writes one; PR is the pull
+request Claude last linked the session to, as (NUMBER . URL).  WORKTREE names
 the session's worktree, nil for the main tree, and WORKTREE-BINDING is the
 transcript's record of it."
   id status waiting-for turn-end turn-end-message alive-p pid buffer
-  worktree worktree-binding title last-prompt recap transcript external-p
+  worktree worktree-binding title last-prompt recap pr transcript external-p
   last-active)
 
 (defvar claude-code--managed (make-hash-table :test 'eq)
@@ -574,6 +586,7 @@ worktree when TR does not."
         :title (plist-get tr :title)
         :last-prompt (plist-get tr :last-prompt)
         :recap (plist-get tr :recap)
+        :pr (plist-get tr :pr)
         :transcript (plist-get tr :transcript)
         :last-active (plist-get tr :last-active)))
 
@@ -1758,6 +1771,11 @@ When several do, the one left most recently."
     ('done (propertize "✓" 'face 'success 'help-echo "Turn finished"))
     ('error (propertize "✗" 'face 'error 'help-echo "Turn failed"))))
 
+(defvar-keymap claude-code--pr-link-map
+  :doc "Keymap of a PR cell in a sessions view: a click opens the pull request."
+  ;; Unlike `browse-url-button-map', it leaves RET to visit the session.
+  "<mouse-2>" #'browse-url-button-open)
+
 (defun claude-code--format-session (session usage now)
   "Return SESSION's cells for the columns of `tabulated-list-format'.
 USAGE is (CPU . RSS) or nil.  NOW anchors the Active column's dates."
@@ -1780,6 +1798,13 @@ USAGE is (CPU . RSS) or nil.  NOW anchors the Active column's dates."
                                       now)
                                      'face 'shadow))
             ("Worktree" . ,(or (claude-code-session-worktree session) ""))
+            ("PR" . ,(pcase (claude-code-session-pr session)
+                       (`(,number . ,url)
+                        (propertize (format "#%d" number)
+                                    'face 'link 'mouse-face 'highlight
+                                    'help-echo url 'browse-url-data url
+                                    'keymap claude-code--pr-link-map))
+                       (_ "")))
             ("Name" . ,(claude-code--session-display-name session)))))
     (vconcat (mapcar (lambda (column) (cdr (assoc (car column) cells)))
                      tabulated-list-format))))
@@ -2204,6 +2229,17 @@ A dead session is resumed first."
                  (user-error "No session on this line"))
              claude-code--project))))
 
+(defun claude-code-sessions-browse-pr ()
+  "Open the pull requests of the marked sessions, or of the one at point."
+  (interactive nil claude-code-sessions-mode)
+  (claude-code--ensure-sessions-mode)
+  (mapc #'browse-url
+        (or (delete-dups
+             (seq-keep (lambda (session) (cdr (claude-code-session-pr session)))
+                       (or (claude-code--target-sessions)
+                           (user-error "No session on this line"))))
+            (user-error "No pull request linked"))))
+
 (defun claude-code-sessions-mark ()
   "Mark the session on the current line."
   (interactive nil claude-code-sessions-mode)
@@ -2454,6 +2490,7 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
   "t"   #'claude-code-sessions-transcript
   "v"   #'claude-code-sessions-vc
   "w"   #'claude-code-copy-session-id-as-kill
+  "W"   #'claude-code-sessions-browse-pr
   "m"   #'claude-code-sessions-mark
   "u"   #'claude-code-sessions-unmark
   "G"   #'claude-code-sessions-cycle-grouping
@@ -2484,6 +2521,7 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
           (list "Active" 16 #'claude-code--time-less-p :right-align t)
           ;; Before a left-aligned column, so every name is cut at this width.
           '("Worktree" 25 t)
+          '("PR" 6 nil)
           ;; Last, so it fills the remaining width untruncated.
           '("Name" 26 t)))))
 

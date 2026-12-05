@@ -42,13 +42,14 @@ Put `claude-code.el` and `claude-code-mcp.el` on your `load-path` and `(require 
 | `t` | show the session's transcript in another window |
 | `v` | show the VC status of the session's tree |
 | `w` | copy the ids of the marked sessions, or of the one at point |
+| `W` | open the pull requests of the marked sessions, or of the one at point |
 | `m` / `u` | mark / unmark |
 | `G` | group by liveness or by status |
 | `(` | hide or show the CPU%, Mem, Id and Active columns |
 | `g` | refresh |
 | `?` | list every key |
 
-A row's status is followed by `✓` when its last turn finished or `✗` when it failed, until you select the instance or send it input (see `ghostel-status-auto-acknowledge`). On a row, the echo area shows Claude's message on the last turn, if it sent one, and the session's recap, the summary Claude writes while you are away from it.
+A row's status is followed by `✓` when its last turn finished or `✗` when it failed, until you select the instance or send it input (see `ghostel-status-auto-acknowledge`). On a row, the echo area shows Claude's message on the last turn, if it sent one, and the session's recap, the summary Claude writes while you are away from it. The PR column shows the pull request Claude last linked the session to, and a click opens it.
 
 Instance buffers are in `claude-code-instance-mode`: a `display-buffer-alist` entry for `(derived-mode . claude-code-instance-mode)` decides where they open, and keys for them go in its map:
 

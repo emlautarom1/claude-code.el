@@ -359,7 +359,9 @@ empty."
         (snapshot "{\"type\":\"file-history-snapshot\",\"messageId\":\"m1\",\"snapshot\":{\"trackedFileBackups\":{},\"timestamp\":\"2026-06-10T13:23:40.000Z\"},\"isSnapshotUpdate\":false}")
         (ai-title "{\"type\":\"ai-title\",\"aiTitle\":\"generated\"}")
         (custom-title "{\"type\":\"custom-title\",\"customTitle\":\"renamed\"}")
-        (recap "{\"type\":\"system\",\"subtype\":\"away_summary\",\"content\":\"real\"}"))
+        (recap "{\"type\":\"system\",\"subtype\":\"away_summary\",\"content\":\"real\"}")
+        (pr-1 "{\"type\":\"pr-link\",\"sessionId\":\"5d385b02-a3df-4de3-b596-3d0902c65ca6\",\"prNumber\":1,\"prUrl\":\"https://github.com/acme/widgets/pull/1\",\"prRepository\":\"acme/widgets\",\"timestamp\":\"2026-12-04T16:11:38.384Z\"}")
+        (pr-2 "{\"type\":\"pr-link\",\"sessionId\":\"5d385b02-a3df-4de3-b596-3d0902c65ca6\",\"prNumber\":2,\"prUrl\":\"https://github.com/acme/widgets/pull/2\",\"prRepository\":\"acme/widgets\",\"timestamp\":\"2026-12-04T16:11:39.917Z\"}"))
     (pcase-dolist
         (`(,label ,field ,expected . ,lines)
          `(("newest timestamp, past later metadata" :last-active ,stamp
@@ -389,7 +391,12 @@ empty."
            ("null recap" :recap nil
             "{\"type\":\"system\",\"subtype\":\"away_summary\",\"content\":null}")
            ("empty recap" :recap nil
-            "{\"type\":\"system\",\"subtype\":\"away_summary\",\"content\":\"\"}")))
+            "{\"type\":\"system\",\"subtype\":\"away_summary\",\"content\":\"\"}")
+           ;; Created #2, then commented on #1.
+           ("the pull request last acted on" :pr
+            (1 . "https://github.com/acme/widgets/pull/1")
+            ,pr-2 ,pr-1)
+           ("never linked to a pull request" :pr nil ,ai-title)))
       (ert-info (label :prefix "Row: ")
         (claude-code-tests--with-transcript file lines mtime
           (should (funcall (if (eq field :last-active) #'time-equal-p #'equal)
@@ -2498,6 +2505,40 @@ marked session's id."
               (should (equal (funcall ids 'dead)
                              (remove (car acted) '("d" "e" "f")))))))
       (mapc #'kill-buffer (list view sibling instance)))))
+
+(ert-deftest claude-code-test-browse-opens-each-linked-pull-request-once ()
+  "Browsing opens the pull request each targeted session last linked.
+A session linking none is passed over, and one pull request linked by two
+sessions opens once."
+  (claude-code-tests--with-fixtures
+    (claude-code-tests--with-registry
+      (claude-code-tests--with-live-pids '()
+        (claude-code-tests--in-view
+          (let* ((opened '())
+                 (browse-url-browser-function
+                  (lambda (url &rest _) (push url opened)))
+                 (pr "https://github.com/acme/widgets/pull/2")
+                 (unlinked "11111111-1111-4111-8111-111111111111")
+                 (linked "22222222-2222-4222-8222-222222222222")
+                 ;; A session in the project's feat worktree links the same one.
+                 (relinked "33333333-3333-4333-8333-333333333333"))
+            (cl-flet ((goto (id)
+                        (should (claude-code--goto-line-where
+                                 (lambda () (equal id (claude-code--line-session)))))))
+              (setq claude-code--project "/home/test/proj"
+                    claude-code--collapsed nil)
+              (claude-code-sessions-refresh)
+              (goto unlinked)
+              (should-error (claude-code-sessions-browse-pr) :type 'user-error)
+              (goto linked)
+              (claude-code-sessions-browse-pr)
+              (should (equal opened (list pr)))
+              (setq opened '())
+              (dolist (id (list unlinked linked relinked))
+                (goto id)
+                (claude-code-sessions-mark))
+              (claude-code-sessions-browse-pr)
+              (should (equal opened (list pr))))))))))
 
 ;;;; Integration (real Ghostel + real `claude')
 ;;
