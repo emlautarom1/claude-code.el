@@ -933,8 +933,10 @@ counts every pid as running."
 
 (ert-deftest claude-code-test-sessions-follow-an-instance-across-a-clear ()
   "A `/clear' moves an instance onto the session its sessions/ file names.
-The session it left is dead: a resume of it starts an instance of its own, and
-it can be deleted."
+`claude-code-sessions-display' shows the instance from that row and keeps the
+view selected.  The session it left is dead: the command refuses its row and
+starts nothing, a resume of it starts an instance of its own, and it can be
+deleted."
   (claude-code-tests--with-scratch-fixtures
     (claude-code-tests--with-managed-buffer (buf 1001)
       (let ((root "/home/test/proj")
@@ -953,6 +955,22 @@ it can be deleted."
               (should (equal (claude-code-session-status current) "busy"))
               (should (eq 'dead (claude-code--session-liveness abandoned)))
               (should-not (seq-some #'claude-code-session-external-p ss))
+              (claude-code-tests--in-view
+                (setq claude-code--project root
+                      claude-code--collapsed nil)
+                (claude-code-sessions-refresh)
+                (save-window-excursion
+                  (let ((view (switch-to-buffer (current-buffer))))
+                    (should (claude-code--goto-line-where
+                             (lambda () (equal (claude-code--line-session) now))))
+                    (claude-code-sessions-display)
+                    (should (get-buffer-window buf))
+                    (should (eq (window-buffer) view))))
+                (should (claude-code--goto-line-where
+                         (lambda () (equal (claude-code--line-session) left))))
+                (claude-code-tests--recording-launch execs
+                  (should-error (claude-code-sessions-display) :type 'user-error))
+                (should-not execs))
               (claude-code-tests--recording-launch execs
                 (should-not (eq (claude-code-resume root left) buf))
                 (should (member (concat "--resume=" left) (nth 1 (car execs)))))

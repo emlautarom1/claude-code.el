@@ -30,6 +30,7 @@ Put `claude-code.el` and `claude-code-mcp.el` on your `load-path` and `(require 
 |---|---|
 | `RET` | focus an alive session, resume a dead one, or fold or unfold a group |
 | `o` | like `RET`, in another window |
+| `C-o` | show an alive session in another window, keeping the view selected |
 | `TAB` | fold or unfold the group at point |
 | `c` | create a session |
 | `n` / `p` | next / previous line |

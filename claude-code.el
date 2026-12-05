@@ -2179,6 +2179,15 @@ A dead session is resumed first."
                                   (user-error "No session on this line"))
                               #'switch-to-buffer-other-window))
 
+(defun claude-code-sessions-display ()
+  "Display the alive session at point in another window without selecting it."
+  (interactive nil claude-code-sessions-mode)
+  (claude-code--ensure-sessions-mode)
+  (display-buffer (claude-code-session-buffer (claude-code--instance-at-point))
+                  '((display-buffer-reuse-window display-buffer-reuse-mode-window)
+                    (mode . claude-code-instance-mode)
+                    (inhibit-same-window . t))))
+
 (defcustom claude-code-vc-function #'vc-dir
   "Function called with a directory to show its version-control status.
 `magit-status' fits too."
@@ -2436,6 +2445,7 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
   "g"   #'claude-code-sessions-refresh
   "RET" #'claude-code-sessions-visit
   "o"   #'claude-code-sessions-visit-other-window
+  "C-o" #'claude-code-sessions-display
   "TAB" #'claude-code-sessions-toggle-group
   "c"   #'claude-code-spawn-menu
   "k"   #'claude-code-sessions-kill
