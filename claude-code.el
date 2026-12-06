@@ -953,16 +953,16 @@ Claude sets a terminal title."
 
 (defun claude-code--default-buffer-name (root)
   "Return the buffer name for a new instance in ROOT."
-  (format "*claude: %s*" (file-name-nondirectory (directory-file-name root))))
+  (format "claude: %s" (file-name-nondirectory (directory-file-name root))))
 
 (defun claude-code--ghostel-buffer-name (title)
-  "Return \"*claude: TITLE*\" for the terminal TITLE, minus Claude's status glyph.
+  "Return \"claude: TITLE\" for the terminal TITLE, minus Claude's status glyph.
 Return nil when nothing but the glyph is left."
   (when title
     (let ((clean (replace-regexp-in-string
                   "\\`[^[:alnum:][:space:]]+[[:space:]]+" "" title)))
       (unless (string= "" clean)
-        (format "*claude: %s*" clean)))))
+        (format "claude: %s" clean)))))
 
 (defvar-local claude-code--names-held nil
   "Names this instance buffer has held, newest first, as (NAME . SINCE).
@@ -1122,7 +1122,8 @@ A `ghostel-program-status-functions' entry taking RECORD-ID, OLD and NEW."
 The report quotes the terminal's last lines, which die with BUFFER."
   (unless (equal event "finished\n")
     (message "%s" (string-join
-                   (cons (concat (buffer-name buffer) " " (string-trim event))
+                   (cons (format-message "`%s' %s" (buffer-name buffer)
+                                         (string-trim event))
                          ;; Ghostel's filter joins the lines it wrapped.
                          (last (split-string (with-current-buffer buffer
                                                (filter-buffer-substring
@@ -2580,11 +2581,11 @@ A point at the end stays at the end, and any other keeps its line and column."
                 session root
                 (funcall answer #'claude-code--transcript-fill)
                 (funcall answer (lambda (msg)
-                                  (message "%s: %s" (buffer-name) msg)))))
+                                  (message "`%s': %s" (buffer-name) msg)))))
          (buffer (or (claude-code--transcript-buffer id)
                      (with-current-buffer
                          (generate-new-buffer
-                          (format "*claude-transcript: %s*"
+                          (format "claude-transcript: %s"
                                   (truncate-string-to-width
                                    (claude-code--session-display-name session)
                                    40 nil nil "…")))
