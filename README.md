@@ -8,9 +8,9 @@ Status: early. A personal package with no backwards-compatibility guarantees.
 
 - Emacs 30.1+
 - [Ghostel](https://github.com/dakra/ghostel)
-- The `claude` CLI on the project's host
+- On each host with sessions: the `claude` CLI, `sh`, coreutils, `grep` and `awk`, and ripgrep when `xref-search-program` names it
+- Remote hosts run Linux and are reached by TRAMP over SSH
 - For the MCP server: a running Emacs server, and `sh`, `base64` and `emacsclient` on the `PATH` of each `claude` that uses it
-- For the session search: grep, or ripgrep when `xref-search-program` names it, on the searched host
 - For desktop notifications: Emacs built with D-Bus, and a notification daemon. On GNOME, a click shows the instance without giving Emacs keyboard focus, so click once more before typing.
 
 ## Install

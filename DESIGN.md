@@ -52,6 +52,10 @@ A local project's view follows events: its instances starting, changing status, 
 
 A remote project is handled on its own host, under that host's config dir. Its view is read only when the user refreshes it or acts on its sessions, never in the background, so Emacs never stalls on a network read the user did not ask for. Between reads it is never patched with what Emacs learns locally, since an old read mixed with newer events could show a state that never existed. Commands act on its rows as drawn, and those that start, end or delete a session read it again once they have acted.
 
+### Reading transcripts
+
+Views and the session search read transcripts the same way on every host, and share what they read. One command lists the transcripts a caller needs, and one more reads those that changed since they were read: the end of each, which holds its latest run, and the newest record of each kind that can lie earlier, such as its title, its recap or its worktree. Emacs never reads a transcript whole, so reading a remote view's transcripts costs at most two commands, however many sessions it lists.
+
 ### Worktrees
 
 Worktree sessions are listed in the parent project's view, with the worktree in its own column. Claude can refile a running worktree session's transcript under the parent, so only the parent's view is sure to list the whole tree. The package therefore never scopes to a worktree: a buffer inside one of Claude's worktrees acts on the parent project.
@@ -62,7 +66,7 @@ The column shows only the worktree Claude records for a session, never where its
 
 The session search finds a session on one host by what its conversation says: the prompts a person typed and Claude's replies. It offers the sessions the views list, grouped by the project whose view lists each, and picking one visits it as that view does.
 
-The first search on a host reads, in one command, the end of each transcript and its conversation text, extracted by the host's own grep or ripgrep. Emacs keeps that in memory and later searches re-read only the transcripts that changed, so an unchanged host costs a listing of its transcripts. Matching runs locally: a session matches when one message holds every typed word, ignoring case. When none does, the user's completion styles match the sessions' names instead.
+The search also reads each transcript's conversation text, extracted by the host's own grep or ripgrep. Emacs keeps it in memory and reads it again only for the transcripts that changed, so an unchanged host costs a listing of its transcripts. Matching runs locally: a session matches when one message holds every typed word, ignoring case. When none does, the user's completion styles match the sessions' names instead.
 
 ## The MCP server
 

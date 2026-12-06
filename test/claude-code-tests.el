@@ -337,23 +337,33 @@ A path that merely looks the part resolves to nothing."
     (should-not (claude-code--pid-info 12))))
 
 (defmacro claude-code-tests--with-transcript (var lines mtime &rest body)
-  "Bind VAR to a temp .jsonl holding LINES with file mtime MTIME, run BODY.
-LINES are JSON objects as strings, one per line.  The transcript cache starts
-empty."
+  "Bind VAR to a transcript of /home/test/proj holding LINES, run BODY.
+LINES are JSON objects as strings, one per line, and MTIME the file's.  The
+config dir is a scratch one, and the transcript cache starts empty."
   (declare (indent 3))
-  `(let ((,var (make-temp-file "cc-transcript" nil ".jsonl")))
-     (unwind-protect
-         (progn
-           (clrhash claude-code--transcript-cache)
-           (with-temp-file ,var
-             (dolist (line ,lines) (insert line "\n")))
-           (set-file-times ,var ,mtime)
-           ,@body)
-       (delete-file ,var))))
+  `(claude-code-tests--with-config
+     (clrhash claude-code--transcript-cache)
+     (let ((,var (expand-file-name
+                  "projects/-home-test-proj/00000000-0000-4000-8000-000000000000.jsonl"
+                  claude-code-config-dir)))
+       (make-directory (file-name-directory ,var) t)
+       (with-temp-file ,var
+         (dolist (line ,lines) (insert line "\n")))
+       (set-file-times ,var ,mtime)
+       ,@body)))
+
+(defun claude-code-tests--transcript-session ()
+  "Return the session the view of /home/test/proj lists, or nil."
+  (claude-code-tests--with-registry
+    (car (claude-code-project-sessions "/home/test/proj"))))
 
 (ert-deftest claude-code-test-transcript-fields ()
-  "A transcript field is the newest top-level value its line type sets."
+  "A transcript field is the newest top-level value its line type sets.
+That holds however far from the transcript's end the value lies."
   (let ((mtime 1800000000)
+        ;; Longer than what is read of a transcript's end.
+        (filler (format "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"%s\"}}"
+                        (make-string claude-code--tail-size ?x)))
         (stamp (date-to-time "2026-06-10T13:23:27.697Z"))
         (asked "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"q\"},\"timestamp\":\"2026-06-10T13:20:00.000Z\"}")
         (answered "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[]},\"timestamp\":\"2026-06-10T13:23:27.697Z\"}")
@@ -373,6 +383,7 @@ empty."
            ("only a snapshot's nested timestamp" :last-active ,mtime ,snapshot)
            ("custom title written first" :title "renamed" ,custom-title ,ai-title)
            ("custom title written last" :title "renamed" ,ai-title ,custom-title)
+           ("a title far from the end" :title "generated" ,ai-title ,filler)
            ("a message quoting the custom-title literal" :title "generated"
             ,ai-title
             "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"custom-title\"},\"timestamp\":\"2026-06-10T13:23:27.697Z\"}")
@@ -384,7 +395,7 @@ empty."
             "{\"type\":\"system\",\"subtype\":\"away_summary\",\"content\":\"older\"}"
             ,recap)
            ("other lines carrying content or the literal" :recap "real"
-            ,recap
+            ,recap ,filler
             "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":\"queued prompt\",\"meta\":{\"away_summary\":true}}"
             "{\"type\":\"system\",\"subtype\":\"local_command\",\"content\":\"<local-command-stdout>away_summary</local-command-stdout>\"}"
             "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"away_summary\"},\"timestamp\":\"2026-06-10T13:23:27.697Z\"}")
@@ -399,17 +410,22 @@ empty."
             ,pr-2 ,pr-1)
            ("never linked to a pull request" :pr nil ,ai-title)))
       (ert-info (label :prefix "Row: ")
-        (claude-code-tests--with-transcript file lines mtime
+        (claude-code-tests--with-transcript _file lines mtime
           (should (funcall (if (eq field :last-active) #'time-equal-p #'equal)
-                           (plist-get (claude-code--transcript-fields file) field)
+                           (cl-struct-slot-value
+                            'claude-code-session
+                            (intern (substring (symbol-name field) 1))
+                            (claude-code-tests--transcript-session))
                            expected)))))
     ;; A transcript changed on disk since it was read is read again.
     (claude-code-tests--with-transcript file (list ai-title) mtime
-      (should (equal (plist-get (claude-code--transcript-fields file) :title)
+      (should (equal (claude-code-session-title
+                      (claude-code-tests--transcript-session))
                      "generated"))
       (write-region (concat custom-title "\n") nil file t)
       (set-file-times file (+ mtime 100))
-      (should (equal (plist-get (claude-code--transcript-fields file) :title)
+      (should (equal (claude-code-session-title
+                      (claude-code-tests--transcript-session))
                      "renamed")))))
 
 (defun claude-code-tests--stamped-line (entrypoint content)
@@ -429,9 +445,8 @@ Each line carries the `entrypoint\=' stamp of the invocation that wrote it, and
 only the CLI's three `sdk-' stamps mean a program."
   (let ((interactive-p
          (lambda (&rest lines)
-           (claude-code-tests--with-transcript file lines 1800000000
-             (plist-get (claude-code--transcript-fields file)
-                        :interactive-p)))))
+           (claude-code-tests--with-transcript _file lines 1800000000
+             (and (claude-code-tests--transcript-session) t)))))
     ;; Each of the three program stamps rules a session out on its own.
     (dolist (stamp '("sdk-py" "sdk-cli" "sdk-ts"))
       (should-not (funcall interactive-p
@@ -577,10 +592,14 @@ With ID, pick that session among them."
 (ert-deftest claude-code-test-resume-worktree-flag ()
   "Resuming passes `--worktree=NAME' only back to a worktree the session left.
 The checkout must still be where NAME puts it, or the flag would build a fresh
-one.  Picking the session in the session search resumes it the same way."
+one.  Picking the session in the session search resumes it the same way, on
+a remote host too."
   (ert-with-temp-directory config
     (let* ((claude-code-config-dir config)
-           (claude-code--search-cache (make-hash-table :test 'equal))
+           (claude-code--transcript-cache (make-hash-table :test 'equal))
+           (tramp-remote-process-environment
+            (cons (concat "CLAUDE_CONFIG_DIR=" (directory-file-name config))
+                  tramp-remote-process-environment))
            (root (file-truename (make-temp-file "cc-root" t)))
            (id "77777777-7777-4777-8777-777777777777")
            (transcript (expand-file-name
@@ -611,6 +630,11 @@ one.  Picking the session in the session search resumes it the same way."
                   ,(funcall bound "feat" "/.claude/worktrees/feat") ,left)
                  ("still in its worktree" ".claude/worktrees/feat" nil
                   ,(funcall bound "feat" "/.claude/worktrees/feat"))
+                 ("left a worktree, far from the end" ".claude/worktrees/feat" "feat"
+                  ,(funcall bound "feat" "/.claude/worktrees/feat") ,left
+                  ,(format "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"%s\"}}"
+                           (make-string claude-code--tail-size ?x))
+                  ,(format "{\"type\":\"user\",\"cwd\":\"%s\"}" root))
                  ("left a worktree since removed" nil nil
                   ,(funcall bound "feat" "/.claude/worktrees/feat") ,left)
                  ("left one kept elsewhere" "elsewhere/feat" nil
@@ -635,7 +659,12 @@ one.  Picking the session in the session search resumes it the same way."
                                     (lambda () (funcall visit nil))
                                     (lambda () (funcall visit t))
                                     (lambda ()
-                                      (claude-code-tests--search nil "" id))))
+                                      (claude-code-tests--search nil "" id))
+                                    (lambda ()
+                                      (claude-code-tests--on-mock-host nil
+                                        (claude-code-tests--search
+                                         (file-remote-p default-directory)
+                                         "" id)))))
                 (claude-code-tests--with-registry
                   (let ((execs '()))
                     (should (member id (mapcar #'claude-code-session-id
@@ -751,7 +780,6 @@ it, wherever Claude worked last."
         (copy-directory claude-code-tests--fixtures config nil nil t)
         (claude-code-tests--with-registry
           (let ((xref-search-program program)
-                (claude-code--search-cache (make-hash-table :test 'equal))
                 (claude-code--transcript-cache (make-hash-table :test 'equal))
                 (tramp-remote-process-environment
                  (cons (concat "CLAUDE_CONFIG_DIR=" (directory-file-name config))
@@ -767,7 +795,14 @@ it, wherever Claude worked last."
                      ;; Asked from here, so only the code can name the host.
                      (default-directory temporary-file-directory)
                      (execs '()))
-                (cl-flet ((search (input) (claude-code-tests--search host input)))
+                (cl-flet ((search (input) (claude-code-tests--search host input))
+                          (listed (id)
+                            (claude-code-tests--find-session
+                             (claude-code-project-sessions
+                              (concat host "/home/test/proj"))
+                             id)))
+                  ;; A view read them first, without their conversations.
+                  (should (listed "99999999-9999-4999-8999-999999999999"))
                   (let ((all (search "")))
                     (should (member "11111111" all))
                     (should (member "99999999" all))
@@ -787,6 +822,7 @@ it, wherever Claude worked last."
                   (delete-file (expand-file-name
                                 "99999999-9999-4999-8999-999999999999.jsonl" proj))
                   (should-not (member "99999999" (search "")))
+                  (should-not (listed "99999999-9999-4999-8999-999999999999"))
                   ;; Filed under its worktree, listed in the parent's view.
                   (claude-code-tests--recording-launch execs
                     (claude-code-tests--search

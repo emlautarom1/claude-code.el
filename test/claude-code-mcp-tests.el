@@ -744,7 +744,7 @@ the MCP server its launch wires."
                      60))
             ;; The session search finds it by its prompt and by Claude's reply,
             ;; which can reach the transcript after the instance reads idle.
-            (let ((claude-code--search-cache (make-hash-table :test 'equal)))
+            (let ((claude-code--transcript-cache (make-hash-table :test 'equal)))
               (dolist (input '("SPELLED backwards" "gnop"))
                 (should (claude-code-tests--await
                          (lambda ()
