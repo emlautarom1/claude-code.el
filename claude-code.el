@@ -2723,6 +2723,9 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
   (add-hook 'window-buffer-change-functions #'claude-code--redraw-if-stale nil t)
   (tabulated-list-init-header))
 
+;; Views of namesake projects are told apart as Dired buffers are.
+(add-to-list 'uniquify-list-buffers-directory-modes 'claude-code-sessions-mode)
+
 ;;;;; Session search
 
 (defvar claude-code--searching nil
@@ -3002,22 +3005,24 @@ The empty value requests the one Claude names.")
   (interactive)
   (let* ((root (claude-code--project-root))
          ;; Found by project, not by name: two projects can share a basename.
-         (buffer (or (seq-find (lambda (view)
-                                 (equal (buffer-local-value 'claude-code--project
-                                                            view)
-                                        root))
-                               (claude-code--views))
-                     (generate-new-buffer
-                      (format "*claude-sessions: %s*"
-                              (file-name-nondirectory root))))))
+         (view (seq-find (lambda (view)
+                           (equal (buffer-local-value 'claude-code--project
+                                                      view)
+                                  root))
+                         (claude-code--views)))
+         (buffer (or view (generate-new-buffer "claude-sessions"))))
     (with-current-buffer buffer
-      (unless (derived-mode-p 'claude-code-sessions-mode)
+      (unless view
         (claude-code-sessions-mode))
       (setq claude-code--project root)
       (setq default-directory (file-name-as-directory root))
-      ;; Where `ibuffer' and completion annotators find a fileless buffer's
-      ;; directory; unabbreviated, or ibuffer's filename filters miss it.
+      ;; Where `ibuffer', `uniquify' and completion annotators find a fileless
+      ;; buffer's directory; unabbreviated, or ibuffer's filename filters miss
+      ;; it.
       (setq list-buffers-directory default-directory)
+      (unless view
+        (rename-buffer
+         (concat "claude-sessions: " (file-name-nondirectory root)) t))
       (claude-code-sessions-refresh))
     (pop-to-buffer buffer)))
 

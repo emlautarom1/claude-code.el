@@ -2449,6 +2449,23 @@ Claude built resolves to its parent, naming the worktree."
                  "/home/test/other/.claude/worktrees/feat/"))
             (should (equal (claude-code--current-project) (cons other "feat")))))))))
 
+(ert-deftest claude-code-test-views-of-namesake-projects ()
+  "Views of projects sharing a name are told apart by their directories."
+  (claude-code-tests--with-fixtures
+    (claude-code-tests--with-registry
+      (cl-letf (((symbol-function 'project-current)
+                 (lambda (&rest _) default-directory))
+                ((symbol-function 'project-root) #'identity))
+        (unwind-protect
+            (progn
+              (dolist (dir '("/home/test/acme/api/" "/home/test/oss/api/"))
+                (with-temp-buffer
+                  (setq default-directory dir)
+                  (claude-code-sessions)))
+              (should (get-buffer "claude-sessions: api<acme>"))
+              (should (get-buffer "claude-sessions: api<oss>")))
+          (mapc #'kill-buffer (claude-code--views)))))))
+
 (ert-deftest claude-code-test-spawn-menu-spawns-what-it-was-set-to ()
   "The spawn menu spawns in its own scope, with the options set in it."
   (let ((spawned nil))
