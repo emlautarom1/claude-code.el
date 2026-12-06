@@ -742,12 +742,15 @@ the MCP server its launch wires."
                               (equal (claude-code-session-title s) name)
                               (equal (claude-code-session-status s) "idle"))))
                      60))
-            ;; The session search finds it by its prompt and by Claude's reply.
+            ;; The session search finds it by its prompt and by Claude's reply,
+            ;; which can reach the transcript after the instance reads idle.
             (let ((claude-code--search-cache (make-hash-table :test 'equal)))
-              (should (member (string-limit id 8)
-                              (claude-code-tests--search nil "SPELLED backwards")))
-              (should (member (string-limit id 8)
-                              (claude-code-tests--search nil "gnop"))))
+              (dolist (input '("SPELLED backwards" "gnop"))
+                (should (claude-code-tests--await
+                         (lambda ()
+                           (member (string-limit id 8)
+                                   (claude-code-tests--search nil input)))
+                         30))))
             ;; An eval from it runs in the worktree it works in.
             (setq cwd (claude-code--pid-cwd pid))
             (should (string-match-p "/\\.claude/worktrees/" cwd))
