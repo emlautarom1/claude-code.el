@@ -293,18 +293,10 @@ Point is moved."
   "The `entrypoint' stamps the CLI itself takes to mean a program is driving it.")
 
 (defun claude-code--interactive-transcript-p ()
-  "Return non-nil unless a program drove every invocation in the current buffer.
+  "Return non-nil unless a program drove the current buffer's latest invocation.
 Point is moved."
-  (goto-char (point-min))
-  (let (stamped person)
-    (while (and (not person) (search-forward "\"entrypoint\"" nil t))
-      (when-let* ((obj (claude-code--json-line-at-point))
-                  (entrypoint (gethash "entrypoint" obj)))
-        (setq stamped t)
-        (unless (member entrypoint claude-code--program-entrypoints)
-          (setq person t)))
-      (forward-line 1))
-    (or person (not stamped))))
+  (not (member (claude-code--json-line-field "\"entrypoint\"" "entrypoint")
+               claude-code--program-entrypoints)))
 
 (defun claude-code--read-worktree-binding (&optional host)
   "Return the worktree binding recorded in the transcript in the current buffer.
@@ -635,9 +627,9 @@ A remote instance's transcript fields are those the last query read."
 
 (defun claude-code-project-sessions (project-root)
   "Return the list of `claude-code-session' structs for PROJECT-ROOT.
-These are the sessions of its transcripts that a person drove or a managed
-instance runs, and the sessions with no transcript there that a managed
-instance runs under PROJECT-ROOT."
+These are the sessions of its transcripts whose latest invocation a person
+drove or that a managed instance runs, and the sessions with no transcript
+there that a managed instance runs under PROJECT-ROOT."
   (let* ((root (claude-code--normalize-root project-root))
          (running (claude-code--running (file-remote-p root)))
          (seen (make-hash-table :test 'equal))

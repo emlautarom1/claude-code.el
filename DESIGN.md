@@ -38,7 +38,7 @@ Claude keeps a record per running process and a transcript per session, joined b
 
 ### List the sessions a person drove
 
-A view lists a session when a person drove any part of it, from any Claude surface; one a program drove throughout, such as an agent in a fan-out or a `claude -p` run, is left out unless a managed instance runs it. The filter errs toward listing, since a stray row costs less than a session the user cannot find. Background agents the user dispatched are listed as the user's own.
+A view lists a session whose latest run a person drove, from any Claude surface; one whose latest run a program drove, such as an agent in a fan-out or a `claude -p` run, is left out unless a managed instance runs it. The filter errs toward listing, since a stray row costs less than a session the user cannot find. Background agents the user dispatched are listed as the user's own.
 
 ### Claude stays the authority
 

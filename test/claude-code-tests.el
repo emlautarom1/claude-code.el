@@ -423,7 +423,7 @@ how a JSON `null\=' is spelled."
             (raw (format ",\"entrypoint\":%s" raw)))))
 
 (ert-deftest claude-code-test-transcript-interactive-p ()
-  "A session is listed unless a program drove every invocation of it.
+  "A session is listed unless a program drove its latest invocation.
 Each line carries the `entrypoint\=' stamp of the invocation that wrote it, and
 only the CLI's three `sdk-' stamps mean a program."
   (let ((interactive-p
@@ -441,28 +441,30 @@ only the CLI's three `sdk-' stamps mean a program."
                      "remote_mobile" "claude-in-teams" "a-stamp-added-later"))
       (should (funcall interactive-p
                        (claude-code-tests--stamped-line stamp "hello"))))
-    ;; One person's line anywhere lists a session a program started.
+    ;; Only the latest invocation counts.
     (should (funcall interactive-p
                      (claude-code-tests--stamped-line "sdk-cli" "say ok")
-                     (claude-code-tests--stamped-line "cli" "now tell me why")
-                     (claude-code-tests--stamped-line "sdk-cli" "again")))
+                     (claude-code-tests--stamped-line "cli" "now tell me why")))
+    (should-not (funcall interactive-p
+                         (claude-code-tests--stamped-line "cli" "hello")
+                         (claude-code-tests--stamped-line "sdk-ts" "go on")))
     ;; Neither no stamp nor a JSON null one hides a session.
     (should (funcall interactive-p (claude-code-tests--stamped-line nil "hi")))
     (should (funcall interactive-p (claude-code-tests--stamped-line 'null "hi")))
     ;; Only a top-level `entrypoint' counts, never a nested one.
     (should-not (funcall interactive-p
-                         "{\"type\":\"x\",\"meta\":{\"entrypoint\":\"cli\"}}"
-                         (claude-code-tests--stamped-line "sdk-py" "go")))
+                         (claude-code-tests--stamped-line "sdk-py" "go")
+                         "{\"type\":\"x\",\"meta\":{\"entrypoint\":\"cli\"}}"))
     (should (funcall interactive-p
                      "{\"type\":\"x\",\"meta\":{\"entrypoint\":\"sdk-py\"}}"))
-    ;; Both stamps on one line, the nested one first.
+    ;; Both stamps on one line, the nested one last.
     (should (funcall interactive-p
                      (claude-code-tests--stamped-line "sdk-py" "go")
-                     (concat "{\"type\":\"user\",\"meta\":{\"entrypoint\":\"sdk-py\"},"
-                             "\"entrypoint\":\"cli\"}")))))
+                     (concat "{\"type\":\"user\",\"entrypoint\":\"cli\","
+                             "\"meta\":{\"entrypoint\":\"sdk-py\"}}")))))
 
 (ert-deftest claude-code-test-project-sessions-from-disk ()
-  "A project lists the sessions a person drove there or in its worktrees."
+  "A project lists the sessions a person drove last there or in its worktrees."
   (claude-code-tests--with-fixtures
     (claude-code-tests--with-registry
       (let ((root "/home/test/proj")
