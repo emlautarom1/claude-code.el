@@ -64,9 +64,9 @@ The column shows only the worktree Claude records for a session, never where its
 
 ### Session search
 
-The session search finds a session on one host by what its conversation says: the prompts a person typed and Claude's replies. It offers the sessions the views list, grouped by the project whose view lists each, and picking one visits it as that view does.
+The session search finds a session on one host by its name or by what its conversation says: the prompts a person typed and Claude's replies. It offers the sessions the views list, grouped by the project whose view lists each, and picking one visits it as that view does.
 
-The search also reads each transcript's conversation text, extracted by the host's own grep or ripgrep. Emacs keeps it in memory and reads it again only for the transcripts that changed, so an unchanged host costs a listing of its transcripts. Matching runs locally: a session matches when one message holds every typed word, ignoring case. When none does, the user's completion styles match the sessions' names instead.
+The search also reads each transcript's conversation text, extracted by the host's own grep or ripgrep. Emacs keeps it in memory and reads it again only for the transcripts that changed, so an unchanged host costs a listing of its transcripts. Matching runs locally: a session matches when its name or one of its messages holds every typed word, ignoring case. Within each project, sessions whose name matches come first, then the rest, each most recent first. When none matches, the user's completion styles match the sessions' names instead.
 
 ## The MCP server
 

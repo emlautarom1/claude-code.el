@@ -2762,8 +2762,11 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
   "Non-nil while the `claude-code-search' completion style asks a table.")
 
 (defun claude-code--search-try (string table pred point)
-  "Keep STRING at POINT while TABLE and PRED find a session for it."
-  (and (claude-code--search-all string table pred point) (cons string point)))
+  "Complete STRING to the only session TABLE and PRED find, else keep it at POINT."
+  (pcase (claude-code--search-all string table pred point)
+    ('nil nil)
+    (`(,sole) (or (equal sole string) (cons sole (length sole))))
+    (_ (cons string point))))
 
 (defun claude-code--search-all (string table pred _point)
   "Return the sessions TABLE and PRED find for the whole of STRING."
@@ -2773,16 +2776,18 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
 (add-to-list 'completion-styles-alist
              '(claude-code-search
                claude-code--search-try claude-code--search-all
-               "Find the Claude sessions whose conversation holds the input."))
-;; The user's own styles follow it, matching names where no conversation does.
+               "Find the Claude sessions whose name or conversation holds the input."))
+;; The user's own styles follow it, matching names where it finds no session.
 (add-to-list 'completion-category-defaults
              '(claude-session (styles claude-code-search)))
 
+(defun claude-code--holds-words-p (text words)
+  "Return non-nil when TEXT holds every one of WORDS."
+  (seq-every-p (lambda (word) (string-search word text)) words))
+
 (defun claude-code--search-match (tr words)
   "Return descriptor TR's newest message holding every one of WORDS, or nil."
-  (seq-find (lambda (message)
-              (seq-every-p (lambda (word) (string-search word (nth 2 message)))
-                           words))
+  (seq-find (lambda (message) (claude-code--holds-words-p (nth 2 message) words))
             (plist-get tr :messages)))
 
 (defun claude-code--search-snippet (message words)
@@ -2824,20 +2829,26 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
 (defun claude-code--search-table (sessions host)
   "Return a completion table over SESSIONS on HOST.
 SESSIONS is a hash of candidate -> transcript descriptor holding its text.
-Asked by the `claude-code-search' style, the table searches the conversations;
-asked by any other, it completes the candidates as a list does."
+Asked by the `claude-code-search' style, the table offers the sessions whose
+name or one message holds every typed word, name matches first; asked by any
+other, it completes the candidates as a list does."
   (let* ((candidates (hash-table-keys sessions))
          ;; Not `abbreviate-file-name', which probes a remote host's case
          ;; sensitivity.
          (home (file-local-name (expand-file-name (concat host "~"))))
          (width (+ 2 (seq-max (cons 0 (mapcar #'string-width candidates)))))
          (words nil)
+         (in-name
+          (lambda (candidate)
+            (claude-code--holds-words-p (downcase candidate) words)))
          (order
           (lambda (candidates)
             (sort candidates
                   :key (lambda (candidate)
-                         (plist-get (gethash candidate sessions) :last-active))
-                  :lessp #'time-less-p :reverse t)))
+                         (list (if (funcall in-name candidate) 0 1)
+                               (- (float-time
+                                   (plist-get (gethash candidate sessions)
+                                              :last-active))))))))
          (metadata
           `(metadata
             (category . claude-session)
@@ -2877,12 +2888,11 @@ asked by any other, it completes the candidates as a list does."
         ((guard claude-code--searching)
          (setq words (split-string (downcase string) nil t))
          (all-completions
-          "" (if words
-                 (seq-filter (lambda (candidate)
+          "" (seq-filter (lambda (candidate)
+                           (or (funcall in-name candidate)
                                (claude-code--search-match
-                                (gethash candidate sessions) words))
-                             candidates)
-               candidates)
+                                (gethash candidate sessions) words)))
+                         candidates)
           pred))
         (_ ;; Another style is matching names.  A require-match test after
          ;; the search keeps its words.
@@ -3063,7 +3073,7 @@ The empty value requests the one Claude names.")
 
 ;;;###autoload
 (defun claude-code-find-session (host)
-  "Visit a session on HOST, found by what its conversation says.
+  "Visit a session on HOST, found by its name or conversation.
 HOST is the current buffer's, or read with a prefix argument."
   (interactive (list (if current-prefix-arg
                          (claude-code--read-host)

@@ -61,7 +61,7 @@ Instance buffers are in `claude-code-instance-mode`: a `display-buffer-alist` en
               ("C-c C-w" . claude-code-copy-session-id-as-kill)))
 ```
 
-`M-x claude-code-find-session` finds a session on the current buffer's host, or on one you choose with `C-u`, by what its conversation says. It offers the sessions a person drove, grouped by project; typing narrows to those with a prompt you typed or a reply holding every word, ignoring case, and otherwise matches their names with your completion styles. Picking a session acts as `RET` on it in its project's view.
+`M-x claude-code-find-session` finds a session on the current buffer's host, or on one you choose with `C-u`, by its name or what its conversation says. It offers the sessions a person drove, grouped by project; typing narrows to those whose name, a prompt you typed or a reply holds every word, ignoring case, with name matches first; when none does, your completion styles match their names. Picking a session acts as `RET` on it in its project's view.
 
 An instance buffer's `default-directory` follows the directory Claude works in, so `C-x p`, `C-x v` and Magit act on the session's worktree.
 

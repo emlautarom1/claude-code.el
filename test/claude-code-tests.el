@@ -571,12 +571,17 @@ only the CLI's three `sdk-' stamps mean a program."
 
 (defun claude-code-tests--search (host input &optional id)
   "Return the short ids `claude-code-find-session' on HOST offers for INPUT.
-With ID, pick that session among them."
+They are in the order it shows them.  With ID, pick that session among them."
   (cl-letf (((symbol-function 'completing-read)
              (lambda (_prompt table &rest _)
                (let ((all (completion-all-completions
                            input table nil (length input))))
-                 (when all (setcdr (last all) nil))
+                 (when all
+                   (setcdr (last all) nil)
+                   (setq all (funcall (completion-metadata-get
+                                       (completion-metadata input table nil)
+                                       'display-sort-function)
+                                      all)))
                  (or (and id (seq-find (lambda (candidate)
                                          (string-suffix-p (string-limit id 8)
                                                           candidate))
@@ -770,10 +775,10 @@ a remote host too."
 
 (ert-deftest claude-code-test-find-session-on-a-host ()
   "The session search offers the sessions on a host that a person drove.
-Typing finds those with one typed prompt or reply holding every word, else
-the user's completion styles match names.  A transcript that changed is read
-again, and picking a session resumes it under the project whose view lists
-it, wherever Claude worked last."
+Typing finds those whose name or one typed prompt or reply holds every word,
+name matches first.  A transcript that changed is read again, and picking a
+session resumes it under the project whose view lists it, wherever Claude
+worked last."
   (dolist (program (if (executable-find "rg") '(grep ripgrep) '(grep)))
     (ert-info ((symbol-name program) :prefix "Program: ")
       (ert-with-temp-directory config
@@ -814,11 +819,17 @@ it, wherever Claude worked last."
                   ;; A user message no person typed.
                   (should-not (search "another"))
                   (should (member "22222222" (search "My renamed")))
+                  ;; Only the user's completion styles read the wildcard.
+                  (should (member "22222222" (search "My*session")))
                   ;; A prompt typed while Claude worked, queued; Claude then
                   ;; worked outside the project.
-                  (write-region "{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"one more thing\",\"commandMode\":\"prompt\",\"origin\":{\"kind\":\"human\"}},\"cwd\":\"/tmp\"}\n"
+                  (write-region "{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"one more thing for my session\",\"commandMode\":\"prompt\",\"origin\":{\"kind\":\"human\"}},\"cwd\":\"/tmp\"}\n"
                                 nil feat t)
                   (should (member "33333333" (search "more thing")))
+                  ;; A name match outranks a newer prompt match, which stays.
+                  (let ((offered (search "session")))
+                    (should (equal (car offered) "22222222"))
+                    (should (member "33333333" offered)))
                   (delete-file (expand-file-name
                                 "99999999-9999-4999-8999-999999999999.jsonl" proj))
                   (should-not (member "99999999" (search "")))
