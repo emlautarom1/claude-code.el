@@ -2832,6 +2832,12 @@ asked by any other, it completes the candidates as a list does."
          (home (file-local-name (expand-file-name (concat host "~"))))
          (width (+ 2 (seq-max (cons 0 (mapcar #'string-width candidates)))))
          (words nil)
+         (order
+          (lambda (candidates)
+            (sort candidates
+                  :key (lambda (candidate)
+                         (plist-get (gethash candidate sessions) :last-active))
+                  :lessp #'time-less-p :reverse t)))
          (metadata
           `(metadata
             (category . claude-session)
@@ -2847,13 +2853,9 @@ asked by any other, it completes the candidates as a list does."
                                       (string-prefix-p (concat home "/") root))
                                   (concat "~" (substring root (length home)))
                                 root))))))
-            (display-sort-function
-             . ,(lambda (candidates)
-                  (sort candidates
-                        :key (lambda (candidate)
-                               (plist-get (gethash candidate sessions)
-                                          :last-active))
-                        :lessp #'time-less-p :reverse t)))
+            (display-sort-function . ,order)
+            ;; Icomplete sorts with it.
+            (cycle-sort-function . ,order)
             (affixation-function
              . ,(lambda (candidates)
                   (mapcar
