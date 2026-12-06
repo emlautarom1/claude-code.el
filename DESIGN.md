@@ -58,6 +58,12 @@ Worktree sessions are listed in the parent project's view, with the worktree in 
 
 The column shows only the worktree Claude records for a session, never where its transcript is filed, so it matches where a resume lands: that worktree while its checkout exists, otherwise the parent tree.
 
+### Session search
+
+The session search finds a session on one host by what its conversation says: the prompts a person typed and Claude's replies. It offers the sessions the views list, grouped by the project whose view lists each, and picking one visits it as that view does.
+
+The first search on a host reads, in one command, the end of each transcript and its conversation text, extracted by the host's own grep or ripgrep. Emacs keeps that in memory and later searches re-read only the transcripts that changed, so an unchanged host costs a listing of its transcripts. Matching runs locally: a session matches when one message holds every typed word, ignoring case. When none does, the user's completion styles match the sessions' names instead.
+
 ## The MCP server
 
 The server rides on the Emacs server. Each local instance Emacs launches while its Emacs server runs is handed, on its command line, a small stdio bridge that calls `emacsclient`.

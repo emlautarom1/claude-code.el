@@ -38,6 +38,9 @@
 (defvar ghostel-eval-cmds)
 (declare-function tramp-dissect-file-name "tramp" (name &optional nodefault))
 (declare-function tramp-file-name-equal-p "tramp" (vec1 vec2))
+(declare-function tramp-list-connections "tramp-cache" ())
+(declare-function tramp-make-tramp-file-name "tramp" (&rest args))
+(defvar xref-search-program)
 (defvar ghostel-kill-buffer-on-exit)
 (defvar ghostel-query-before-killing)
 (defvar ghostel-buffer-name-function)
@@ -346,24 +349,29 @@ Point is moved."
   "Read FILE's transcript fields from disk."
   (with-temp-buffer
     (insert-file-contents file)
-    (list :interactive-p
-          (claude-code--interactive-transcript-p)
-          :title
-          (or (claude-code--json-line-field "\"custom-title\"" "customTitle")
-              (claude-code--json-line-field "\"ai-title\"" "aiTitle"))
-          :last-prompt
-          (claude-code--json-line-field "\"last-prompt\"" "lastPrompt")
-          :recap
-          (claude-code--read-recap)
-          :worktree-binding
-          (claude-code--read-worktree-binding (file-remote-p file))
-          :pr
-          (claude-code--read-pr)
-          :last-active
-          ;; Not the mtime: Claude appends untimestamped metadata long after
-          ;; the conversation's last activity.
-          (let ((ts (claude-code--json-line-field "\"timestamp\"" "timestamp")))
-            (and (stringp ts) (ignore-errors (date-to-time ts)))))))
+    (claude-code--buffer-transcript-fields (file-remote-p file))))
+
+(defun claude-code--buffer-transcript-fields (host)
+  "Return the fields of the transcript on HOST in the current buffer.
+The buffer can hold only the transcript's end.  Point is moved."
+  (list :interactive-p
+        (claude-code--interactive-transcript-p)
+        :title
+        (or (claude-code--json-line-field "\"custom-title\"" "customTitle")
+            (claude-code--json-line-field "\"ai-title\"" "aiTitle"))
+        :last-prompt
+        (claude-code--json-line-field "\"last-prompt\"" "lastPrompt")
+        :recap
+        (claude-code--read-recap)
+        :worktree-binding
+        (claude-code--read-worktree-binding host)
+        :pr
+        (claude-code--read-pr)
+        :last-active
+        ;; Not the mtime: Claude appends untimestamped metadata long after
+        ;; the conversation's last activity.
+        (let ((ts (claude-code--json-line-field "\"timestamp\"" "timestamp")))
+          (and (stringp ts) (ignore-errors (date-to-time ts))))))
 
 (defun claude-code--transcript-fields (file)
   "Return FILE's transcript fields, cached by mtime."
@@ -401,6 +409,181 @@ Each descriptor is a plist with keys :id, :interactive-p, :title, :last-prompt,
                               (list :transcript file))
                       result)))))))
     (nreverse result)))
+
+(defun claude-code--transcript-root (dir cwd)
+  "Return the project whose view lists the transcripts in directory DIR, or nil.
+DIR is a name under a projects dir, and CWD a directory a session filed there
+worked in.  Nil means CWD is outside that project and its worktrees."
+  (let ((here (directory-file-name cwd)) root)
+    (while (and here (not root))
+      (let* ((base (claude-code--origin-project here))
+             (name (claude-code--encode-cwd base)))
+        (when (or (equal dir name)
+                  (string-prefix-p (concat name "--claude-worktrees-") dir))
+          (setq root base)))
+      (setq here (when-let* ((up (file-name-parent-directory here)))
+                   (directory-file-name up))))
+    root))
+
+(defvar claude-code--search-cache (make-hash-table :test 'equal)
+  "Hash of projects dir -> hash of its transcripts -> (FINGERPRINT . ENTRY).
+A transcript is a name relative to the projects dir, and ENTRY its
+`claude-code--search-entry', nil for a session no view lists.")
+
+(defconst claude-code--tail-size 65536
+  "Bytes at a transcript's end that hold its latest title, stamp and cwd.")
+
+(defconst claude-code--section-end "claude-code-section-end"
+  "A line no transcript holds, ending a part of a load command's output.")
+
+(defun claude-code--text-command ()
+  "Return the command printing FILE:MATCH for each prompt and reply in FILEs.
+A match is a user message or queued prompt a person typed, up to its origin,
+or a reply's text.  The search program is the host's `xref-search-program'."
+  (require 'xref)
+  (let* ((rg (eq (with-connection-local-variables xref-search-program)
+                 'ripgrep))
+         ;; GNU grep backtracks for seconds without possessives.
+         (text (if rg "\"([^\"\\\\]|\\\\.)*\"" "\"(?:[^\"\\\\]++|\\\\.)*+\"")))
+    (concat (shell-quote-argument
+             (claude-code--resolve-executable (if rg "rg" "grep")))
+            (if rg
+                ;; A remote command writes to a pty, where rg would number
+                ;; lines and color them.
+                " --no-config --no-heading --no-line-number --color=never -Ho -e "
+              " --color=never -HoP -e ")
+            (shell-quote-argument
+             (concat "(?:\"role\":\"user\",\"content\":(?:\\[\\{\"type\":\"text\",\"text\":)?"
+                     "|\"type\":\"queued_command\",\"prompt\":)"
+                     text "[^{]*?\"origin\":\\{\"kind\":\"human\""
+                     "|\"role\":\"assistant\",\"content\":\\[\\{\"type\":\"text\",\"text\":"
+                     text)))))
+
+(defun claude-code--search-entry (file dir host mtime)
+  "Return transcript FILE's search entry from its end in the buffer, or nil.
+FILE is relative to DIR, the projects dir on HOST, and MTIME its modification
+time.  Nil stands for a session no view lists, or one whose project its end
+does not tell.  An entry is a plist: :session, a dead `claude-code-session';
+:root, the project whose view lists it; and :messages, its prompts and
+replies, newest first, each as (ROLE TEXT DOWNCASED-TEXT).  Point is moved."
+  (let ((fields (claude-code--buffer-transcript-fields host))
+        (filed (directory-file-name (file-name-directory file))))
+    (when-let* (((plist-get fields :interactive-p))
+                ;; Claude can work outside the project for a while.
+                (cwd (claude-code--json-line-field
+                      "\"cwd\"" "cwd"
+                      (lambda (line)
+                        (let ((cwd (gethash "cwd" line)))
+                          (and (stringp cwd)
+                               (claude-code--transcript-root filed cwd)))))))
+      (list :session (claude-code-session--create
+                      :id (file-name-base file)
+                      :title (plist-get fields :title)
+                      :last-prompt (plist-get fields :last-prompt)
+                      :last-active (or (plist-get fields :last-active) mtime)
+                      :transcript (concat dir file))
+            :root (concat host (claude-code--transcript-root filed cwd))
+            :messages nil))))
+
+(defun claude-code--load-transcripts (files host)
+  "Return a hash of each of FILES to (FINGERPRINT . ENTRY), read in one command.
+FILES are transcripts relative to `default-directory', the projects dir on
+HOST; nil reads every one."
+  (let ((table (make-hash-table :test 'equal))
+        (dir default-directory)
+        (end (concat "^" (regexp-quote claude-code--section-end) "\n")))
+    (with-temp-message (format "Reading Claude sessions on %s..."
+                               (or host "this machine"))
+      (with-temp-buffer
+        ;; `tail -v' heads even a lone file.  A file name goes on the command
+        ;; line once, since TRAMP stalls on a line past about 4 KB.
+        (process-file "/bin/sh" nil '(t nil) nil "-c"
+                      (format "set -- %s; stat -c '%%Y %%s %%n' -- \"$@\"; echo %s; tail -v -c %d -- \"$@\"; echo; echo %s; %s -- \"$@\""
+                              (if files
+                                  (mapconcat #'shell-quote-argument files " ")
+                                "*/*.jsonl")
+                              claude-code--section-end claude-code--tail-size
+                              claude-code--section-end
+                              (claude-code--text-command)))
+        (goto-char (point-min))
+        (let (;; Else TRAMP handles every file name operation of the parse.
+              (default-directory "/")
+              (prints (make-hash-table :test 'equal))
+              (tails (progn (re-search-forward end) (point)))
+              (tails-end (progn (re-search-forward end) (match-beginning 0)))
+              (texts (point)))
+          (goto-char (point-min))
+          (while (re-search-forward "^\\([0-9]+\\) [0-9]+ \\(.+\\)$" tails t)
+            (puthash (match-string 2)
+                     (cons (match-string 0) (string-to-number (match-string 1)))
+                     prints))
+          (while (re-search-forward "^==> \\(.+\\) <==$" tails-end t)
+            (let* ((file (match-string 1))
+                   (print (gethash file prints))
+                   (beg (1+ (point)))
+                   (stop (save-excursion
+                           (if (re-search-forward "^==> .+ <==$" tails-end t)
+                               (match-beginning 0)
+                             tails-end))))
+              (save-restriction
+                (narrow-to-region beg stop)
+                (puthash file
+                         (cons (car print)
+                               (claude-code--search-entry
+                                file dir host
+                                (and print (seconds-to-time (cdr print)))))
+                         table))
+              (goto-char stop)))
+          (goto-char texts)
+          (while (re-search-forward
+                  (concat "^\\([^:\n]+\\):"
+                          "\\(?:\"role\":\"user\",\"content\":"
+                          "\\|\"type\":\"queued_command\",\"prompt\":"
+                          "\\|\\(\"role\":\"assistant\",\"content\":\\)\\)"
+                          "\\(?:\\[{\"type\":\"text\",\"text\":\\)?")
+                  nil t)
+            (when-let* ((entry (cdr (gethash (match-string 1) table)))
+                        (role (if (match-beginning 2) 'assistant 'user))
+                        (text (ignore-error json-error (json-parse-buffer))))
+              (push (list role text (downcase text))
+                    (plist-get entry :messages)))
+            (forward-line 1)))))
+    table))
+
+(defun claude-code--search-entries (host)
+  "Return the search entries of the sessions on HOST that a view lists.
+Only the transcripts that changed since the last call are read again."
+  (let* ((dir (claude-code--projects-dir host))
+         (default-directory (file-name-as-directory dir))
+         (cache (gethash dir claude-code--search-cache)))
+    (unless (file-directory-p dir)
+      (user-error "No Claude sessions on %s" (or host "this machine")))
+    (if (not cache)
+        (puthash dir (claude-code--load-transcripts nil host)
+                 claude-code--search-cache)
+      (let ((prints (make-hash-table :test 'equal))
+            (stale '()))
+        (with-temp-buffer
+          (process-file "/bin/sh" nil '(t nil) nil "-c"
+                        "stat -c '%Y %s %n' -- */*.jsonl")
+          (goto-char (point-min))
+          (while (re-search-forward "^[0-9]+ [0-9]+ \\(.+\\)$" nil t)
+            (puthash (match-string 1) (match-string 0) prints)))
+        (maphash (lambda (file cached)
+                   (unless (equal (car cached) (gethash file prints))
+                     (remhash file cache)))
+                 cache)
+        (maphash (lambda (file _)
+                   (unless (gethash file cache) (push file stale)))
+                 prints)
+        (when stale
+          (dolist (batch (seq-partition
+                          stale
+                          ;; Well within what a remote command line holds.
+                          (/ 2000 (1+ (seq-max (mapcar #'length stale))))))
+            (maphash (lambda (file loaded) (puthash file loaded cache))
+                     (claude-code--load-transcripts batch host))))))
+    (seq-keep #'cdr (hash-table-values (gethash dir claude-code--search-cache)))))
 
 
 ;;;; Ghostel adapter
@@ -2161,8 +2344,8 @@ A remote view out of sight is left as it is."
       (push group claude-code--collapsed))
     (claude-code--redraw group)))
 
-(defun claude-code--visit-session (session display)
-  "Show SESSION's instance through DISPLAY, resuming it as needed.
+(defun claude-code--visit-session (session root display)
+  "Show SESSION's instance through DISPLAY, resuming it under ROOT as needed.
 The instance the row was drawn for is shown while it runs, even once it has
 moved onto another session."
   (let* ((drawn (claude-code-session-buffer session))
@@ -2170,12 +2353,11 @@ moved onto another session."
          (buffer (if (claude-code--session-process drawn)
                      drawn
                    (claude-code--resume
-                    claude-code--project id
-                    (claude-code-session-worktree-binding session)))))
+                    root id (claude-code-session-worktree-binding session)))))
     (unless (and (eq buffer drawn)
                  (equal (plist-get (claude-code--instance-entry buffer) :session)
                         id))
-      (claude-code--refresh-views (file-remote-p claude-code--project)))
+      (claude-code--refresh-views (file-remote-p root)))
     (funcall display buffer)))
 
 (defun claude-code-sessions-visit ()
@@ -2184,7 +2366,8 @@ A dead session is resumed first."
   (interactive nil claude-code-sessions-mode)
   (claude-code--ensure-sessions-mode)
   (if-let* ((session (claude-code--session-at-point)))
-      (claude-code--visit-session session #'claude-code--show)
+      (claude-code--visit-session session claude-code--project
+                                  #'claude-code--show)
     (claude-code-sessions-toggle-group)))
 
 (defun claude-code-sessions-visit-other-window ()
@@ -2194,6 +2377,7 @@ A dead session is resumed first."
   (claude-code--ensure-sessions-mode)
   (claude-code--visit-session (or (claude-code--session-at-point)
                                   (user-error "No session on this line"))
+                              claude-code--project
                               #'switch-to-buffer-other-window))
 
 (defun claude-code-sessions-display ()
@@ -2539,6 +2723,152 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
   (add-hook 'window-buffer-change-functions #'claude-code--redraw-if-stale nil t)
   (tabulated-list-init-header))
 
+;;;;; Session search
+
+(defvar claude-code--searching nil
+  "Non-nil while the `claude-code-search' completion style asks a table.")
+
+(defun claude-code--search-try (string table pred point)
+  "Keep STRING at POINT while TABLE and PRED find a session for it."
+  (and (claude-code--search-all string table pred point) (cons string point)))
+
+(defun claude-code--search-all (string table pred _point)
+  "Return the sessions TABLE and PRED find for the whole of STRING."
+  (let ((claude-code--searching t))
+    (all-completions string table pred)))
+
+(add-to-list 'completion-styles-alist
+             '(claude-code-search
+               claude-code--search-try claude-code--search-all
+               "Find the Claude sessions whose conversation holds the input."))
+;; The user's own styles follow it, matching names where no conversation does.
+(add-to-list 'completion-category-defaults
+             '(claude-session (styles claude-code-search)))
+
+(defun claude-code--search-match (entry words)
+  "Return search ENTRY's newest message holding every one of WORDS, or nil."
+  (seq-find (lambda (message)
+              (seq-every-p (lambda (word) (string-search word (nth 2 message)))
+                           words))
+            (plist-get entry :messages)))
+
+(defun claude-code--search-snippet (message words)
+  "Return a line of MESSAGE around its first of WORDS, which it highlights."
+  (pcase-let* ((`(,role ,text) message)
+               ;; Not the downcased text, whose positions can differ.
+               (case-fold-search t)
+               (at (seq-min (mapcar (lambda (word)
+                                      (or (string-match (regexp-quote word) text)
+                                          0))
+                                    words)))
+               (beg (max 0 (- at 20)))
+               (line (truncate-string-to-width
+                      (string-clean-whitespace
+                       (substring text beg (min (length text) (+ beg 400))))
+                      100 nil nil "…")))
+    (dolist (word words)
+      (let ((start 0))
+        (while (string-match (regexp-quote word) line start)
+          (setq start (match-end 0))
+          (add-face-text-property (match-beginning 0) start 'match nil line))))
+    (concat (propertize (if (eq role 'user) "you: " "claude: ") 'face 'shadow)
+            (if (> beg 0) "…" "")
+            line)))
+
+(defun claude-code--search-candidate (entry)
+  "Return search ENTRY's completion candidate, its session's name and short id."
+  (let ((session (plist-get entry :session)))
+    (concat (truncate-string-to-width
+             (claude-code--session-display-name session) 60 nil nil "…")
+            " "
+            (propertize (string-limit (claude-code-session-id session) 8)
+                        'face 'shadow))))
+
+(defun claude-code--search-table (sessions host)
+  "Return a completion table over SESSIONS on HOST.
+SESSIONS is a hash of candidate -> search entry.  Asked by the
+`claude-code-search' style, the table searches the conversations; asked
+by any other, it completes the candidates as a list does."
+  (let* ((candidates (hash-table-keys sessions))
+         ;; Not `abbreviate-file-name', which probes a remote host's case
+         ;; sensitivity.
+         (home (file-local-name (expand-file-name (concat host "~"))))
+         (width (+ 2 (seq-max (cons 0 (mapcar #'string-width candidates)))))
+         (words nil)
+         (metadata
+          `(metadata
+            (category . claude-session)
+            (group-function
+             . ,(lambda (candidate transform)
+                  (if transform
+                      candidate
+                    (let ((root (substring
+                                 (plist-get (gethash candidate sessions) :root)
+                                 (length host))))
+                      (concat (file-name-nondirectory root) "  "
+                              (if (or (equal root home)
+                                      (string-prefix-p (concat home "/") root))
+                                  (concat "~" (substring root (length home)))
+                                root))))))
+            (display-sort-function
+             . ,(lambda (candidates)
+                  (sort candidates
+                        :key (lambda (candidate)
+                               (claude-code-session-last-active
+                                (plist-get (gethash candidate sessions)
+                                           :session)))
+                        :lessp #'time-less-p :reverse t)))
+            (affixation-function
+             . ,(lambda (candidates)
+                  (mapcar
+                   (lambda (candidate)
+                     (let ((hit (and words (claude-code--search-match
+                                            (gethash candidate sessions)
+                                            words))))
+                       (list candidate ""
+                             (if hit
+                                 (concat (propertize " " 'display
+                                                     `(space :align-to ,width))
+                                         (claude-code--search-snippet hit words))
+                               ""))))
+                   candidates))))))
+    (lambda (string pred action)
+      (pcase action
+        ('metadata metadata)
+        (`(boundaries . ,_) nil)
+        ((guard claude-code--searching)
+         (setq words (split-string (downcase string) nil t))
+         (all-completions
+          "" (if words
+                 (seq-filter (lambda (candidate)
+                               (claude-code--search-match
+                                (gethash candidate sessions) words))
+                             candidates)
+               candidates)
+          pred))
+        (_ ;; Another style is matching names.  A require-match test after
+         ;; the search keeps its words.
+         (when (eq action t) (setq words nil))
+         (complete-with-action action candidates string pred))))))
+
+(defun claude-code--read-host ()
+  "Read a host Emacs knows of, or any typed as a TRAMP prefix.
+Return it as `file-remote-p' does, nil for this machine."
+  (let* ((local "local")
+         (choice (completing-read
+                  "Host: "
+                  (cons local
+                        (delete-dups
+                         (delq nil (mapcar #'file-remote-p
+                                           (append
+                                            (and (featurep 'tramp)
+                                                 (mapcar #'tramp-make-tramp-file-name
+                                                         (tramp-list-connections)))
+                                            (project-known-project-roots)))))))))
+    (cond ((equal choice local) nil)
+          ((file-remote-p choice))
+          (t (user-error "Not a host: %s" choice)))))
+
 ;;;;; Entry points
 
 (defun claude-code--current-project ()
@@ -2690,6 +3020,43 @@ The empty value requests the one Claude names.")
       (setq list-buffers-directory default-directory)
       (claude-code-sessions-refresh))
     (pop-to-buffer buffer)))
+
+;;;###autoload
+(defun claude-code-find-session (host)
+  "Visit a session on HOST, found by what its conversation says.
+HOST is the current buffer's, or read with a prefix argument."
+  (interactive (list (if current-prefix-arg
+                         (claude-code--read-host)
+                       (file-remote-p default-directory))))
+  (let ((sessions (make-hash-table :test 'equal)))
+    (dolist (entry (claude-code--search-entries host))
+      (puthash (claude-code--search-candidate entry) entry sessions))
+    (let* ((entry (or (gethash (completing-read
+                                (format "Claude session%s: "
+                                        (if host (concat " on " host) ""))
+                                (claude-code--search-table sessions host) nil t)
+                               sessions)
+                      (user-error "No session chosen")))
+           (session (plist-get entry :session))
+           (id (claude-code-session-id session))
+           ;; The instance a view would draw the session's row for.
+           (buffer (seq-find (lambda (buffer)
+                               (equal (plist-get (claude-code--instance-entry
+                                                  buffer)
+                                                 :session)
+                                      id))
+                             (hash-table-keys claude-code--managed))))
+      (claude-code--visit-session
+       (claude-code-session--create
+        :id id :buffer buffer
+        :worktree-binding
+        (unless (claude-code--session-process buffer)
+          ;; Read whole: the binding can lie before the transcript's end.
+          (plist-get (claude-code--transcript-fields
+                      (claude-code-session-transcript session))
+                     :worktree-binding)))
+       (plist-get entry :root)
+       #'claude-code--show))))
 
 (provide 'claude-code)
 ;;; claude-code.el ends here

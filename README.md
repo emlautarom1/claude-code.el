@@ -10,6 +10,7 @@ Status: early. A personal package with no backwards-compatibility guarantees.
 - [Ghostel](https://github.com/dakra/ghostel)
 - The `claude` CLI on the project's host
 - For the MCP server: a running Emacs server, and `sh`, `base64` and `emacsclient` on the `PATH` of each `claude` that uses it
+- For the session search: grep, or ripgrep when `xref-search-program` names it, on the searched host
 - For desktop notifications: Emacs built with D-Bus, and a notification daemon. On GNOME, a click shows the instance without giving Emacs keyboard focus, so click once more before typing.
 
 ## Install
@@ -19,7 +20,7 @@ Put `claude-code.el` and `claude-code-mcp.el` on your `load-path` and `(require 
 ```elisp
 (use-package claude-code
   :vc (:url "https://github.com/emlautarom1/claude-code.el" :rev :newest)
-  :commands (claude-code-sessions claude-code-spawn-menu))
+  :commands (claude-code-sessions claude-code-spawn-menu claude-code-find-session))
 ```
 
 ## Usage
@@ -59,6 +60,8 @@ Instance buffers are in `claude-code-instance-mode`: a `display-buffer-alist` en
               ("C-c C-k" . claude-code-sessions)
               ("C-c C-w" . claude-code-copy-session-id-as-kill)))
 ```
+
+`M-x claude-code-find-session` finds a session on the current buffer's host, or on one you choose with `C-u`, by what its conversation says. It offers the sessions a person drove, grouped by project; typing narrows to those with a prompt you typed or a reply holding every word, ignoring case, and otherwise matches their names with your completion styles. Picking a session acts as `RET` on it in its project's view.
 
 An instance buffer's `default-directory` follows the directory Claude works in, so `C-x p`, `C-x v` and Magit act on the session's worktree.
 

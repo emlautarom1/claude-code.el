@@ -672,9 +672,10 @@ one removed takes its branch with it, and a git error is ignored."
             (call-process "git" nil nil nil "branch" "-D" (cdr wt))))))))
 
 (ert-deftest claude-code-test-integration-instance-life ()
-  "A real instance's whole life: launch, MCP, name, rename, kill and delete.
+  "A real instance's whole life: launch, MCP, name, search, rename, kill, delete.
 Spawned named, in a new worktree, it reports the PID Ghostel runs it under,
-reaches this Emacs's MCP server under that PID, and works in its worktree.  A
+reaches this Emacs's MCP server under that PID, and works in its worktree.  The
+session search finds it by its prompt and by Claude's reply.  A
 long rename lands even when Claude reads the command and its RET in one go,
 which stopping the instance across the send forces.  The instance gets only
 the MCP server its launch wires."
@@ -713,7 +714,7 @@ the MCP server its launch wires."
             (pcase-setq `(,id . ,buffer)
                         (claude-code-spawn
                          root :name name :worktree t
-                         :prompt "Respond with the single word: pong"))
+                         :prompt "Respond with the single word pong spelled backwards"))
             (should (string-match-p claude-code-tests--uuid-re id))
             ;; The launch wrapper reports the PID it `exec's the CLI under.
             (should (claude-code-tests--await
@@ -741,6 +742,12 @@ the MCP server its launch wires."
                               (equal (claude-code-session-title s) name)
                               (equal (claude-code-session-status s) "idle"))))
                      60))
+            ;; The session search finds it by its prompt and by Claude's reply.
+            (let ((claude-code--search-cache (make-hash-table :test 'equal)))
+              (should (member (string-limit id 8)
+                              (claude-code-tests--search nil "SPELLED backwards")))
+              (should (member (string-limit id 8)
+                              (claude-code-tests--search nil "gnop"))))
             ;; An eval from it runs in the worktree it works in.
             (setq cwd (claude-code--pid-cwd pid))
             (should (string-match-p "/\\.claude/worktrees/" cwd))

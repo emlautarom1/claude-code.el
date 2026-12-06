@@ -11,6 +11,7 @@
 (require 'ert-x)
 (require 'seq)
 (require 'cl-lib)
+(require 'xref)
 (require 'claude-code)
 
 ;; Stand-ins for Ghostel's own definitions, since tests run without it loaded.
@@ -553,12 +554,33 @@ only the CLI's three `sdk-' stamps mean a program."
                                      "Security review fan-out"))))
                 (delete-process proc)))))))))
 
+(defun claude-code-tests--search (host input &optional id)
+  "Return the short ids `claude-code-find-session' on HOST offers for INPUT.
+With ID, pick that session among them."
+  (cl-letf (((symbol-function 'completing-read)
+             (lambda (_prompt table &rest _)
+               (let ((all (completion-all-completions
+                           input table nil (length input))))
+                 (when all (setcdr (last all) nil))
+                 (or (and id (seq-find (lambda (candidate)
+                                         (string-suffix-p (string-limit id 8)
+                                                          candidate))
+                                       all))
+                     (throw 'offered
+                            (mapcar (lambda (candidate)
+                                      (substring-no-properties candidate -8))
+                                    all)))))))
+    (catch 'offered
+      ;; Showing the session switches buffers.
+      (save-current-buffer (claude-code-find-session host)))))
+
 (ert-deftest claude-code-test-resume-worktree-flag ()
   "Resuming passes `--worktree=NAME' only back to a worktree the session left.
 The checkout must still be where NAME puts it, or the flag would build a fresh
-one."
+one.  Picking the session in the session search resumes it the same way."
   (ert-with-temp-directory config
     (let* ((claude-code-config-dir config)
+           (claude-code--search-cache (make-hash-table :test 'equal))
            (root (file-truename (make-temp-file "cc-root" t)))
            (id "77777777-7777-4777-8777-777777777777")
            (transcript (expand-file-name
@@ -581,7 +603,7 @@ one."
                       (let ((row (claude-code-tests--find-session
                                   (claude-code-project-sessions root) id)))
                         (setf (claude-code-session-alive-p row) stale)
-                        (claude-code--visit-session row #'ignore))))))
+                        (claude-code--visit-session row root #'ignore))))))
       (unwind-protect
           (pcase-dolist
               (`(,label ,dir ,flag . ,lines)
@@ -606,11 +628,14 @@ one."
               (make-directory (if dir (expand-file-name dir root) root) t)
               (make-directory (file-name-directory transcript) t)
               (with-temp-file transcript
+                (insert (format "{\"type\":\"user\",\"cwd\":\"%s\"}\n" root))
                 (dolist (line lines) (insert line "\n")))
               (clrhash claude-code--transcript-cache)
               (dolist (resume (list (lambda () (claude-code-resume root id))
                                     (lambda () (funcall visit nil))
-                                    (lambda () (funcall visit t))))
+                                    (lambda () (funcall visit t))
+                                    (lambda ()
+                                      (claude-code-tests--search nil "" id))))
                 (claude-code-tests--with-registry
                   (let ((execs '()))
                     (should (member id (mapcar #'claude-code-session-id
@@ -713,6 +738,64 @@ one."
                                 :type 'user-error)
                   (should (file-exists-p
                            (claude-code-session-transcript s))))))))))))
+
+(ert-deftest claude-code-test-find-session-on-a-host ()
+  "The session search offers the sessions on a host that a person drove.
+Typing finds those with one typed prompt or reply holding every word, else
+the user's completion styles match names.  A transcript that changed is read
+again, and picking a session resumes it under the project whose view lists
+it, wherever Claude worked last."
+  (dolist (program (if (executable-find "rg") '(grep ripgrep) '(grep)))
+    (ert-info ((symbol-name program) :prefix "Program: ")
+      (ert-with-temp-directory config
+        (copy-directory claude-code-tests--fixtures config nil nil t)
+        (claude-code-tests--with-registry
+          (let ((xref-search-program program)
+                (claude-code--search-cache (make-hash-table :test 'equal))
+                (claude-code--transcript-cache (make-hash-table :test 'equal))
+                (tramp-remote-process-environment
+                 (cons (concat "CLAUDE_CONFIG_DIR=" (directory-file-name config))
+                       tramp-remote-process-environment))
+                (proj (expand-file-name "projects/-home-test-proj" config))
+                (feat (expand-file-name
+                       "projects/-home-test-proj--claude-worktrees-feat/33333333-3333-4333-8333-333333333333.jsonl"
+                       config)))
+            (claude-code-tests--on-mock-host
+                (and (eq program 'ripgrep)
+                     (list (file-name-directory (executable-find "rg"))))
+              (let* ((host (file-remote-p default-directory))
+                     ;; Asked from here, so only the code can name the host.
+                     (default-directory temporary-file-directory)
+                     (execs '()))
+                (cl-flet ((search (input) (claude-code-tests--search host input)))
+                  (let ((all (search "")))
+                    (should (member "11111111" all))
+                    (should (member "99999999" all))
+                    (should-not (member "88888888" all)))
+                  (should (member "11111111" (search "FIRST prompt")))
+                  (should (member "99999999" (search "because asked")))
+                  ;; Words split across a prompt and its reply.
+                  (should-not (search "first hi"))
+                  ;; A user message no person typed.
+                  (should-not (search "another"))
+                  (should (member "22222222" (search "My renamed")))
+                  ;; A prompt typed while Claude worked, queued; Claude then
+                  ;; worked outside the project.
+                  (write-region "{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":\"one more thing\",\"commandMode\":\"prompt\",\"origin\":{\"kind\":\"human\"}},\"cwd\":\"/tmp\"}\n"
+                                nil feat t)
+                  (should (member "33333333" (search "more thing")))
+                  (delete-file (expand-file-name
+                                "99999999-9999-4999-8999-999999999999.jsonl" proj))
+                  (should-not (member "99999999" (search "")))
+                  ;; Filed under its worktree, listed in the parent's view.
+                  (claude-code-tests--recording-launch execs
+                    (claude-code-tests--search
+                     host "more thing" "33333333-3333-4333-8333-333333333333"))
+                  (should (member "--resume=33333333-3333-4333-8333-333333333333"
+                                  (nth 1 (car execs))))
+                  (should (equal (buffer-local-value 'default-directory
+                                                     (car (car execs)))
+                                 (concat host "/home/test/proj/"))))))))))))
 
 ;;;; Model
 
