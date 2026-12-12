@@ -47,7 +47,6 @@
 (defvar ghostel-notification-functions)
 (defvar ghostel-program-status)
 (defvar ghostel-program-status-functions)
-(defvar ghostel-status-notify-states)
 (defvar ghostel-semi-char-mode-map)
 (defvar vc-deduce-backend-nonvc-modes)
 (defvar desktop-save-buffer)
@@ -1684,7 +1683,6 @@ It must give Claude time to rewrite its sessions/ status after the report.")
   "Announce BUFFER's instance from its status reports, in Ghostel's place."
   (with-current-buffer buffer
     (setq-local ghostel-notification-functions nil)
-    (setq-local ghostel-status-notify-states nil)
     (add-hook 'ghostel-program-status-functions #'claude-code--on-status nil t)
     (add-hook 'window-buffer-change-functions #'claude-code--schedule-seen
               nil t))
