@@ -583,7 +583,7 @@ asked for."
          (listed (with-temp-buffer
                    (let ((default-directory (concat host "/")))
                      (process-file "/bin/sh" nil '(t nil) nil "-c"
-                                   (format "cd %s && stat -c '%%Y %%s %%n' -- %s"
+                                   (format "cd %s || exit; set -- %s; if stat -c %%s / >/dev/null 2>&1; then stat -c '%%Y %%s %%n' -- \"$@\"; else stat -f '%%m %%z %%N' -- \"$@\"; fi"
                                            (shell-quote-argument
                                             (file-local-name dir))
                                            (string-join patterns " "))))
