@@ -809,36 +809,36 @@ way."
                   (should (file-exists-p
                            (claude-code-session-transcript s))))))))))))
 
-(ert-deftest claude-code-test-find-session-on-a-host ()
+(ert-deftest claude-code-test-find-session ()
   "The session search offers the sessions on a host that a person drove.
 Typing finds those whose name or one typed prompt or reply holds every word,
 name matches first.  A transcript that changed is read again, and picking a
 session resumes it under the project whose view lists it, wherever Claude
 worked last."
-  (dolist (program (if (executable-find "rg") '(grep ripgrep) '(grep)))
-    (ert-info ((symbol-name program) :prefix "Program: ")
-      (ert-with-temp-directory config
-        (copy-directory claude-code-tests--fixtures config nil nil t)
-        (claude-code-tests--with-registry
-          (let ((xref-search-program program)
-                (claude-code--transcript-cache (make-hash-table :test 'equal))
-                (tramp-remote-process-environment
-                 (cons (concat "CLAUDE_CONFIG_DIR=" (directory-file-name config))
-                       tramp-remote-process-environment))
-                (proj (expand-file-name "projects/-test-home-proj" config))
-                (feat (expand-file-name
-                       "projects/-test-home-proj--claude-worktrees-feat/33333333-3333-4333-8333-333333333333.jsonl"
-                       config)))
-            (claude-code-tests--on-mock-host
-              (let* ((host (file-remote-p default-directory))
-                     ;; Asked from here, so only the code can name the host.
-                     (default-directory temporary-file-directory)
-                     (execs '()))
-                (cl-flet ((search (input) (claude-code-tests--search host input))
+  (claude-code-tests--with-config
+    (let ((proj (expand-file-name "projects/-test-home-proj"
+                                  claude-code-config-dir))
+          (feat (expand-file-name
+                 "projects/-test-home-proj--claude-worktrees-feat/33333333-3333-4333-8333-333333333333.jsonl"
+                 claude-code-config-dir)))
+      (dolist (program (if (executable-find "rg") '(grep ripgrep) '(grep)))
+        (ert-info ((symbol-name program) :prefix "Program: ")
+          ;; Fresh fixtures: the last program edited them.
+          (delete-directory claude-code-config-dir t)
+          (copy-directory claude-code-tests--fixtures claude-code-config-dir
+                          nil nil t)
+          (claude-code-tests--with-registry
+            (claude-code-tests--with-live-pids '()
+              (let ((xref-search-program program)
+                    (claude-code--transcript-cache (make-hash-table :test 'equal))
+                    (execs '()))
+                (cl-flet ((search (input)
+                            (claude-code-tests--search claude-code-tests--host
+                                                       input))
                           (listed (id)
                             (claude-code-tests--find-session
                              (claude-code-project-sessions
-                              (concat host "/test-home/proj"))
+                              (concat claude-code-tests--host "/test-home/proj"))
                              id)))
                   ;; A view read them first, without their conversations.
                   (should (listed "99999999-9999-4999-8999-999999999999"))
@@ -871,12 +871,16 @@ worked last."
                   ;; Filed under its worktree, listed in the parent's view.
                   (claude-code-tests--recording-launch execs
                     (claude-code-tests--search
-                     host "more thing" "33333333-3333-4333-8333-333333333333"))
+                     claude-code-tests--host "more thing"
+                     "33333333-3333-4333-8333-333333333333"))
                   (should (member "--resume=33333333-3333-4333-8333-333333333333"
                                   (nth 1 (car execs))))
                   (should (equal (buffer-local-value 'default-directory
                                                      (car (car execs)))
-                                 (concat host "/test-home/proj/"))))))))))))
+                                 (concat claude-code-tests--host
+                                         "/test-home/proj/"))))))))))))
+
+(claude-code-tests--deftest-remote claude-code-test-find-session)
 
 ;;;; Model
 

@@ -419,19 +419,21 @@ program is the host's `xref-search-program'."
   (require 'xref)
   (let* ((rg (eq (with-connection-local-variables xref-search-program)
                  'ripgrep))
-         ;; GNU grep backtracks for seconds without possessives.
-         (text (if rg "\"([^\"\\\\]|\\\\.)*\"" "\"(?:[^\"\\\\]++|\\\\.)*+\"")))
-    (concat (shell-quote-argument
+         (text "\"([^\"\\\\]|\\\\.)*\""))
+    ;; GNU grep matches bytes faster than characters, and the pattern's
+    ;; quotes and braces never fall inside a multibyte character.
+    (concat "LC_ALL=C "
+            (shell-quote-argument
              (claude-code--resolve-executable (if rg "rg" "grep")))
             (if rg
                 ;; A remote command writes to a pty, where rg would number
                 ;; lines and color them.
                 " --no-config --no-heading --no-line-number --color=never -Ho -e "
-              " --color=never -HoP -e ")
+              " --color=never -HoE -e ")
             (shell-quote-argument
-             (concat "(?:\"role\":\"user\",\"content\":(?:\\[\\{\"type\":\"text\",\"text\":)?"
+             (concat "(\"role\":\"user\",\"content\":(\\[\\{\"type\":\"text\",\"text\":)?"
                      "|\"type\":\"queued_command\",\"prompt\":)"
-                     text "[^{]*?\"origin\":\\{\"kind\":\"human\""
+                     text "[^{]*\"origin\":\\{\"kind\":\"human\""
                      "|\"role\":\"assistant\",\"content\":\\[\\{\"type\":\"text\",\"text\":"
                      text))
             " -- \"$@\"")))
