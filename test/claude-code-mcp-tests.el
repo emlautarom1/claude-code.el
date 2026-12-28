@@ -337,12 +337,12 @@ ARGUMENTS are the (NAME . VALUE) pairs of the call's `arguments' object."
                   (setq seen (cons claude-code--mcp-session-cwd default-directory))
                   "ok"))
       (with-temp-buffer
-        (setq default-directory "/home/test/root/")
-        (claude-code-mcp-tests--with-session-at 4242 "/home/test/proj"
+        (setq default-directory "/test-home/root/")
+        (claude-code-mcp-tests--with-session-at 4242 "/test-home/proj"
           ;; A caller with no sessions/ file works where the request arrived.
-          (pcase-dolist (`(,caller ,cwd) '((4242 "/home/test/proj")
-                                           (4343 "/home/test/root")
-                                           (nil "/home/test/root")))
+          (pcase-dolist (`(,caller ,cwd) '((4242 "/test-home/proj")
+                                           (4343 "/test-home/root")
+                                           (nil "/test-home/root")))
             (setq seen 'unset)
             (claude-code-mcp-tests--call-tool caller "cc-mcp-test-cwd")
             (should (equal seen (cons cwd (file-name-as-directory cwd)))))
@@ -351,14 +351,14 @@ ARGUMENTS are the (NAME . VALUE) pairs of the call's `arguments' object."
           (claude-code-mcp-tests--call-tool
            4242 "eval"
            (cons 'code (format "(with-current-buffer %S
-                                  (setq default-directory \"/home/test/root/wt/\"))"
+                                  (setq default-directory \"/test-home/root/wt/\"))"
                                (buffer-name))))
-          (should (equal default-directory "/home/test/root/wt/")))))
+          (should (equal default-directory "/test-home/root/wt/")))))
     (claude-code-tests--with-fixtures
       (should (equal (claude-code-mcp-tests--answer
                       (claude-code-mcp-tests--call-tool
                        1003 "eval" (cons 'code "default-directory")))
-                     '(nil . "\"/home/test/proj/.claude/worktrees/feat/\""))))))
+                     '(nil . "\"/test-home/proj/.claude/worktrees/feat/\""))))))
 
 (defmacro claude-code-mcp-tests--with-caller (var cwd execs &rest body)
   "Run BODY with VAR the PID of a `claude' working in CWD, the launch stubbed.
@@ -373,7 +373,7 @@ EXECS collects the (BUFFER ARGS ENV PROGRAM) of every launch."
 The project defaults to where the caller works, which a relative one is read
 against, and a directory inside a project starts at its root."
   (let ((execs '()))
-    (claude-code-mcp-tests--with-caller caller "/home/test/proj" execs
+    (claude-code-mcp-tests--with-caller caller "/test-home/proj" execs
       (cl-flet ((spawn (&rest arguments)
                   (apply #'claude-code-mcp-tests--call-tool caller "spawn" arguments))
                 (launched () (car execs)))
@@ -385,11 +385,11 @@ against, and a directory inside a project starts at its root."
                          (cdr answer)))
           (should-not (member "--model" (nth 1 (launched))))
           (should (equal (buffer-local-value 'default-directory (car (launched)))
-                         "/home/test/proj/")))
-        (dolist (project '("/home/test/other" "../other"))
+                         "/test-home/proj/")))
+        (dolist (project '("/test-home/other" "../other"))
           (spawn (cons 'project project))
           (should (equal (buffer-local-value 'default-directory (car (launched)))
-                         "/home/test/other/")))
+                         "/test-home/other/")))
         ;; A missing directory is left for the launch to refuse.
         (ert-with-temp-directory root
           (setq root (file-truename root))
@@ -425,10 +425,10 @@ against, and a directory inside a project starts at its root."
             (should (= (length execs) launches))))))
     ;; A caller in a Claude worktree has the instance join that worktree.
     (claude-code-mcp-tests--with-caller caller
-        "/home/test/proj/.claude/worktrees/feat" execs
+        "/test-home/proj/.claude/worktrees/feat" execs
       (claude-code-mcp-tests--call-tool caller "spawn")
       (should (equal (buffer-local-value 'default-directory (car (car execs)))
-                     "/home/test/proj/"))
+                     "/test-home/proj/"))
       (should (member "--worktree=feat" (nth 1 (car execs)))))))
 
 ;;;; Launch wiring
@@ -460,7 +460,7 @@ DIR is the socket dir, or the TCP server's file dir.  The server runs while
     (with-temp-buffer
       (pcase-dolist (`(,tcp ,dir ,named ,unset)
                      '((nil "/run/test/emacs/" "EMACS_SOCKET_NAME" "EMACS_SERVER_FILE")
-                       (t "/home/test/server/" "EMACS_SERVER_FILE" "EMACS_SOCKET_NAME")))
+                       (t "/test-home/server/" "EMACS_SERVER_FILE" "EMACS_SOCKET_NAME")))
         (claude-code-mcp-tests--with-server-at tcp dir
           (should-not (claude-code--mcp-wiring (current-buffer)))
           (start-server)
@@ -605,11 +605,11 @@ the bridge started.  Once Emacs is gone it exits silently on the next message."
                 (should (equal (file-truename
                                 (read (claude-code-mcp-tests--result-text here)))
                                (file-truename cwd))))
-              (claude-code-mcp-tests--with-session-at (emacs-pid) "/home/test/proj"
+              (claude-code-mcp-tests--with-session-at (emacs-pid) "/test-home/proj"
                 (should (equal (claude-code-mcp-tests--result-text
                                 (car (claude-code-mcp-tests--bridge-ask
                                       bridge (funcall call-eval 6 "default-directory"))))
-                               "\"/home/test/proj/\"")))
+                               "\"/test-home/proj/\"")))
               (server-start t t)
               (let ((lines (length (claude-code-mcp-tests--bridge-lines bridge))))
                 (process-send-string

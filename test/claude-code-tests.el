@@ -310,9 +310,9 @@ A path that merely looks the part resolves to nothing."
     (let ((table (claude-code--live-table)))
       (pcase-dolist (`(,pid ,key ,value)
                      '((1001 :session "11111111-1111-4111-8111-111111111111")
-                       (1001 :cwd "/home/test/proj")
+                       (1001 :cwd "/test-home/proj")
                        (1001 :status "busy")
-                       (1003 :cwd "/home/test/proj/.claude/worktrees/feat")
+                       (1003 :cwd "/test-home/proj/.claude/worktrees/feat")
                        (1003 :status "waiting")
                        (1003 :waiting-for "permission prompt")
                        (1006 :status "shell")))
@@ -337,14 +337,14 @@ A path that merely looks the part resolves to nothing."
     (should-not (claude-code--pid-info 12))))
 
 (defmacro claude-code-tests--with-transcript (var lines mtime &rest body)
-  "Bind VAR to a transcript of /home/test/proj holding LINES, run BODY.
+  "Bind VAR to a transcript of /test-home/proj holding LINES, run BODY.
 LINES are JSON objects as strings, one per line, and MTIME the file's.  The
 config dir is a scratch one, and the transcript cache starts empty."
   (declare (indent 3))
   `(claude-code-tests--with-config
      (clrhash claude-code--transcript-cache)
      (let ((,var (expand-file-name
-                  "projects/-home-test-proj/00000000-0000-4000-8000-000000000000.jsonl"
+                  "projects/-test-home-proj/00000000-0000-4000-8000-000000000000.jsonl"
                   claude-code-config-dir)))
        (make-directory (file-name-directory ,var) t)
        (with-temp-file ,var
@@ -353,9 +353,9 @@ config dir is a scratch one, and the transcript cache starts empty."
        ,@body)))
 
 (defun claude-code-tests--transcript-session ()
-  "Return the session the view of /home/test/proj lists, or nil."
+  "Return the session the view of /test-home/proj lists, or nil."
   (claude-code-tests--with-registry
-    (car (claude-code-project-sessions "/home/test/proj"))))
+    (car (claude-code-project-sessions "/test-home/proj"))))
 
 (ert-deftest claude-code-test-transcript-fields ()
   "A transcript field is the newest top-level value its line type sets.
@@ -483,7 +483,7 @@ only the CLI's three `sdk-' stamps mean a program."
   "A project lists the sessions a person drove last there or in its worktrees."
   (claude-code-tests--with-fixtures
     (claude-code-tests--with-registry
-      (let ((root "/home/test/proj")
+      (let ((root "/test-home/proj")
             (program "88888888-8888-4888-8888-888888888888")
             (ids (lambda (dir)
                    (mapcar #'claude-code-session-id
@@ -542,8 +542,8 @@ only the CLI's three `sdk-' stamps mean a program."
           (should-not (member program (funcall ids root))))
         ;; Not from a sibling project whose directory name extends its own.
         (claude-code-tests--with-config
-          (pcase-dolist (`(,dir ,id) '(("-home-test-proj" "mine")
-                                       ("-home-test-proj2" "sibling")))
+          (pcase-dolist (`(,dir ,id) '(("-test-home-proj" "mine")
+                                       ("-test-home-proj2" "sibling")))
             (let ((dir (expand-file-name dir (claude-code--projects-dir))))
               (make-directory dir t)
               (write-region (claude-code-tests--stamped-line "cli" "hi") nil
@@ -740,7 +740,7 @@ a remote host too."
                     (claude-code--config-dir host)
                     (claude-code--config-env host))
                   (should (= probes 1)))
-                (let* ((root (concat host "/home/test/proj"))
+                (let* ((root (concat host "/test-home/proj"))
                        (external "22222222-2222-4222-8222-222222222222")
                        (execs '())
                        ;; Asked from here, so only the code can name the host.
@@ -789,9 +789,9 @@ worked last."
                 (tramp-remote-process-environment
                  (cons (concat "CLAUDE_CONFIG_DIR=" (directory-file-name config))
                        tramp-remote-process-environment))
-                (proj (expand-file-name "projects/-home-test-proj" config))
+                (proj (expand-file-name "projects/-test-home-proj" config))
                 (feat (expand-file-name
-                       "projects/-home-test-proj--claude-worktrees-feat/33333333-3333-4333-8333-333333333333.jsonl"
+                       "projects/-test-home-proj--claude-worktrees-feat/33333333-3333-4333-8333-333333333333.jsonl"
                        config)))
             (claude-code-tests--on-mock-host
                 (and (eq program 'ripgrep)
@@ -804,7 +804,7 @@ worked last."
                           (listed (id)
                             (claude-code-tests--find-session
                              (claude-code-project-sessions
-                              (concat host "/home/test/proj"))
+                              (concat host "/test-home/proj"))
                              id)))
                   ;; A view read them first, without their conversations.
                   (should (listed "99999999-9999-4999-8999-999999999999"))
@@ -842,7 +842,7 @@ worked last."
                                   (nth 1 (car execs))))
                   (should (equal (buffer-local-value 'default-directory
                                                      (car (car execs)))
-                                 (concat host "/home/test/proj/"))))))))))))
+                                 (concat host "/test-home/proj/"))))))))))))
 
 ;;;; Model
 
@@ -867,8 +867,8 @@ worked last."
   "A session's liveness follows what runs its id, under either root listing it.
 A dead session keeps what its transcript says, and only its binding names its
 worktree."
-  (let ((parent "/home/test/proj")
-        (worktree "/home/test/proj/.claude/worktrees/feat")
+  (let ((parent "/test-home/proj")
+        (worktree "/test-home/proj/.claude/worktrees/feat")
         (wt-id "33333333-3333-4333-8333-333333333333"))
     (claude-code-tests--with-fixtures
       (claude-code-tests--with-registry
@@ -939,8 +939,8 @@ worktree request labels it until Claude writes the name down."
     (claude-code-tests--with-managed-buffer (inside nil)
       (claude-code-tests--with-managed-buffer (named 4242)
         (claude-code-tests--with-managed-buffer (auto 4243)
-          (let ((parent "/home/test/proj")
-                (worktree "/home/test/proj/.claude/worktrees/feat"))
+          (let ((parent "/test-home/proj")
+                (worktree "/test-home/proj/.claude/worktrees/feat"))
             (claude-code--register "inside" inside worktree nil)
             (claude-code--register "named" named parent "my.feat")
             (claude-code--register "auto" auto parent t)
@@ -956,7 +956,7 @@ worktree request labels it until Claude writes the name down."
                     (should-not (claude-code-session-pid s))
                     (should-not (claude-code-session-status s))))
                 (should-not (claude-code-tests--find-session
-                             (claude-code-project-sessions "/home/other")
+                             (claude-code-project-sessions "/test-home/other")
                              "inside"))
                 (let ((ss (claude-code-project-sessions parent)))
                   (should (equal (claude-code-session-worktree
@@ -965,7 +965,7 @@ worktree request labels it until Claude writes the name down."
                   (should-not (claude-code-session-worktree
                                (claude-code-tests--find-session ss "auto"))))
                 ;; Not one launched beside it, from a directory extending its name.
-                (claude-code--register "old" inside "/home/test/proj-old" nil)
+                (claude-code--register "old" inside "/test-home/proj-old" nil)
                 (should-not (claude-code-tests--find-session
                              (claude-code-project-sessions parent) "old"))))))))))
 
@@ -1027,7 +1027,7 @@ counts every pid as running."
   (claude-code-tests--with-scratch-fixtures
     ;; sessions/1002.json runs this session.
     (let ((id "22222222-2222-4222-8222-222222222222")
-          (root "/home/test/proj"))
+          (root "/test-home/proj"))
       (cl-flet ((liveness ()
                   (claude-code--session-liveness
                    (claude-code-tests--find-session
@@ -1078,7 +1078,7 @@ starts nothing, a resume of it starts an instance of its own, and it can be
 deleted."
   (claude-code-tests--with-scratch-fixtures
     (claude-code-tests--with-managed-buffer (buf 1001)
-      (let ((root "/home/test/proj")
+      (let ((root "/test-home/proj")
             (left "22222222-2222-4222-8222-222222222222")
             (now "11111111-1111-4111-8111-111111111111")
             (execs '()))
@@ -1128,7 +1128,7 @@ announcement.  Copying its session id, which the user asks for, reads the host."
                    tramp-remote-process-environment)))
         (claude-code-tests--on-mock-host nil
           (let* ((host (file-remote-p default-directory))
-                 (root (concat host "/home/test/proj"))
+                 (root (concat host "/test-home/proj"))
                  (id "33333333-3333-4333-8333-333333333333")
                  (announced 0)
                  (claude-code-notify-function
@@ -1176,7 +1176,7 @@ is on disk, and the root otherwise."
   (let* ((root (file-truename (make-temp-file "cc-root" t)))
          (feat (claude-code--worktree-path root "feat"))
          (wt "33333333-3333-4333-8333-333333333333")
-         (fixture-feat "/home/test/proj/.claude/worktrees/feat")
+         (fixture-feat "/test-home/proj/.claude/worktrees/feat")
          (dir (lambda (&rest slots)
                 (claude-code--session-directory
                  (apply #'claude-code-session--create slots) root))))
@@ -1336,7 +1336,7 @@ that fails to start leaves nothing behind."
         (should (equal (child-env "CLAUDE_CONFIG_DIR")
                        claude-code-tests--fixtures))
         (should (claude-code-tests--find-session
-                 (claude-code-project-sessions "/home/test/proj")
+                 (claude-code-project-sessions "/test-home/proj")
                  "55555555-5555-4555-8555-555555555555"))
         ;; A buffer's own value, as envrc sets, is not Emacs's.
         (with-temp-buffer
@@ -1833,7 +1833,7 @@ Every call returns RESULT, 0 for a delivered signal."
         (signals '())
         (external (claude-code-session--create
                    :id "22222222-2222-4222-8222-222222222222" :external-p t
-                   :transcript "/home/test/proj/2222.jsonl")))
+                   :transcript "/test-home/proj/2222.jsonl")))
     (cl-flet ((dead (id) (claude-code-session--create :id id :transcript file)))
       (unwind-protect
           (claude-code-tests--with-fixtures
@@ -1852,11 +1852,11 @@ Every call returns RESULT, 0 for a delivered signal."
                   (claude-code-tests--with-live-pids '()
                     (should-error (claude-code-kill external) :type 'user-error)
                     ;; An instance Emacs manages has resumed the session since.
-                    (claude-code--register "resumed" buf "/home/test/proj" nil)
+                    (claude-code--register "resumed" buf "/test-home/proj" nil)
                     (should-error (claude-code-kill
                                    (claude-code-session--create
                                     :id "resumed" :external-p t
-                                    :transcript "/home/test/proj/r.jsonl"))
+                                    :transcript "/test-home/proj/r.jsonl"))
                                   :type 'user-error)
                     (should (buffer-live-p buf))
                     (should-error (claude-code-delete (dead "resumed"))
@@ -2410,18 +2410,18 @@ process, and the focus watch it installs is unwound."
     ;; RUNS, nil when that is not announced.  A nil STATUS is not checked.
     (pcase-dolist (`(,pid ,launched ,origin ,runs ,status ,title)
                    '(;; sessions/1001.json names the session it runs now.
-                     (1001 "launched" "/home/test/proj"
+                     (1001 "launched" "/test-home/proj"
                            "11111111-1111-4111-8111-111111111111" "busy"
                            "Understand the project layout")
                      ;; The transcript is filed under a sibling worktree, which
                      ;; only the parent project lists.
                      (4242 "55555555-5555-4555-8555-555555555555"
-                           "/home/test/proj/.claude/worktrees/feat"
+                           "/test-home/proj/.claude/worktrees/feat"
                            "55555555-5555-4555-8555-555555555555" nil
                            "Dotted worktree")
                      ;; sessions/1006.json reads `shell': a background shell
                      ;; task keeps the turn going.
-                     (1006 "launched" "/home/test/proj" nil nil nil)))
+                     (1006 "launched" "/test-home/proj" nil nil nil)))
       (claude-code-tests--with-instance (buf pid launched origin)
         (let* ((announced '())
                (claude-code-notify-function
@@ -2448,8 +2448,8 @@ process, and the focus watch it installs is unwound."
   "Each kind of buffer names the project and worktree its commands act on.
 A directory `project-switch-project' picked outranks them all, and a worktree
 Claude built resolves to its parent, naming the worktree."
-  (let ((proj (claude-code--normalize-root "/home/test/proj"))
-        (other (claude-code--normalize-root "/home/test/other"))
+  (let ((proj (claude-code--normalize-root "/test-home/proj"))
+        (other (claude-code--normalize-root "/test-home/other"))
         (asked nil))
     (cl-letf (((symbol-function 'project-current)
                (lambda (&optional _prompt dir)
@@ -2457,43 +2457,43 @@ Claude built resolves to its parent, naming the worktree."
                  (or dir project-current-directory-override default-directory)))
               ((symbol-function 'project-root) #'identity))
       (with-temp-buffer
-        (setq default-directory "/home/test/proj/")
+        (setq default-directory "/test-home/proj/")
         (should (equal (claude-code--current-project) (list proj)))
-        (setq default-directory "/home/test/proj/.claude/worktrees/my.feat/")
+        (setq default-directory "/test-home/proj/.claude/worktrees/my.feat/")
         (should (equal (claude-code--current-project) (cons proj "my.feat"))))
       ;; A view is taken at its word, worktree or not.
       (claude-code-tests--in-view
-        (setq claude-code--project "/home/test/proj/.claude/worktrees/feat"
+        (setq claude-code--project "/test-home/proj/.claude/worktrees/feat"
               asked nil)
         (should (equal (claude-code--current-project)
-                       '("/home/test/proj/.claude/worktrees/feat")))
+                       '("/test-home/proj/.claude/worktrees/feat")))
         (should-not asked)
-        (let ((project-current-directory-override "/home/test/other/"))
+        (let ((project-current-directory-override "/test-home/other/"))
           (should (equal (claude-code--current-project) (list other)))))
       ;; An instance acts on the project it was launched from, naming the
       ;; worktree of that project it works in now and no other checkout.
       (claude-code-tests--with-managed-buffer buf
         (with-current-buffer buf
           (pcase-dolist (`(,origin ,here ,project)
-                         '(("/home/test/proj" "/home/test/proj/"
-                            ("/home/test/proj"))
-                           ("/home/test/proj" "/home/test/proj/.claude/worktrees/feat/"
-                            ("/home/test/proj" . "feat"))
+                         '(("/test-home/proj" "/test-home/proj/"
+                            ("/test-home/proj"))
+                           ("/test-home/proj" "/test-home/proj/.claude/worktrees/feat/"
+                            ("/test-home/proj" . "feat"))
                            ;; Launched from a worktree, Claude built a sibling.
-                           ("/home/test/proj/.claude/worktrees/feat"
-                            "/home/test/proj/.claude/worktrees/fix/"
-                            ("/home/test/proj" . "fix"))
-                           ("/home/test/proj" "/home/test/checkouts/feat/"
-                            ("/home/test/proj"))
-                           ("/home/test/proj" "/home/test/other/.claude/worktrees/feat/"
-                            ("/home/test/proj"))))
+                           ("/test-home/proj/.claude/worktrees/feat"
+                            "/test-home/proj/.claude/worktrees/fix/"
+                            ("/test-home/proj" . "fix"))
+                           ("/test-home/proj" "/test-home/checkouts/feat/"
+                            ("/test-home/proj"))
+                           ("/test-home/proj" "/test-home/other/.claude/worktrees/feat/"
+                            ("/test-home/proj"))))
             (claude-code--register "id" buf origin nil)
             (setq default-directory here
                   asked nil)
             (should (equal (claude-code--current-project) project))
             (should-not asked))
           (let ((project-current-directory-override
-                 "/home/test/other/.claude/worktrees/feat/"))
+                 "/test-home/other/.claude/worktrees/feat/"))
             (should (equal (claude-code--current-project) (cons other "feat")))))))))
 
 (ert-deftest claude-code-test-views-of-namesake-projects ()
@@ -2505,7 +2505,7 @@ Claude built resolves to its parent, naming the worktree."
                 ((symbol-function 'project-root) #'identity))
         (unwind-protect
             (progn
-              (dolist (dir '("/home/test/acme/api/" "/home/test/oss/api/"))
+              (dolist (dir '("/test-home/acme/api/" "/test-home/oss/api/"))
                 (with-temp-buffer
                   (setq default-directory dir)
                   (claude-code-sessions)))
@@ -2579,7 +2579,7 @@ marked session's id."
                      ;; A view of the Emacs running the suite reads its own.
                      ((symbol-function 'claude-code-project-sessions)
                       (lambda (root)
-                        (if (string-prefix-p "/home/test/" root)
+                        (if (string-prefix-p "/test-home/" root)
                             sessions
                           (funcall real root))))
                      ((symbol-function 'claude-code-kill) operation)
@@ -2589,8 +2589,8 @@ marked session's id."
                       (lambda (fmt &rest args)
                         (when fmt (setq reported (apply #'format fmt args))))))
             (pcase-dolist (`(,buffer . ,root)
-                           `((,sibling . "/home/test/proj/.claude/worktrees/feat")
-                             (,view . "/home/test/proj")))
+                           `((,sibling . "/test-home/proj/.claude/worktrees/feat")
+                             (,view . "/test-home/proj")))
               (with-current-buffer buffer
                 (claude-code-sessions-mode)
                 (setq claude-code--project root
@@ -2674,7 +2674,7 @@ sessions opens once."
             (cl-flet ((goto (id)
                         (should (claude-code--goto-line-where
                                  (lambda () (equal id (claude-code--line-session)))))))
-              (setq claude-code--project "/home/test/proj"
+              (setq claude-code--project "/test-home/proj"
                     claude-code--collapsed nil)
               (claude-code-sessions-refresh)
               (goto unlinked)
@@ -2785,7 +2785,7 @@ dir holds no sessions/ entry once it has ended."
             (should (= (length calls) 1))
             (should (eq (car (car calls)) 'text))
             (let ((text (cadr (car calls))) (pos 0))
-              (dolist (part '("say ok" "Write(/home/test/proj/notes.txt)" "ok"
+              (dolist (part '("say ok" "Write(/test-home/proj/notes.txt)" "ok"
                               "now tell me why" "Because you asked."))
                 (setq pos (string-search part text pos))
                 (should pos)
