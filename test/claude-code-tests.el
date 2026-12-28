@@ -85,13 +85,33 @@ terminal process or program status record."
                      id))
             (hash-table-keys claude-code--managed)))
 
+(defvar claude-code-tests--host nil
+  "The host a test runs on: nil, or the mock host in a remote twin.
+A test with a `claude-code-tests--deftest-remote' twin prefixes it to the file
+names it hands the code.")
+
 (defmacro claude-code-tests--with-config (&rest body)
-  "Run BODY with `claude-code-config-dir' a scratch directory holding sessions/."
+  "Run BODY with `claude-code-config-dir' a scratch directory holding sessions/.
+Instances on `claude-code-tests--host' run with that directory too."
   (declare (indent 0))
-  `(let ((claude-code-config-dir (make-temp-file "cc-config" t)))
+  `(let* ((claude-code-config-dir (make-temp-file "cc-config" t))
+          (tramp-remote-process-environment
+           (if claude-code-tests--host
+               (setenv-internal (copy-sequence tramp-remote-process-environment)
+                                "CLAUDE_CONFIG_DIR"
+                                (directory-file-name claude-code-config-dir) t)
+             tramp-remote-process-environment)))
      (unwind-protect
          (progn (make-directory (claude-code--sessions-dir))
+                (when claude-code-tests--host
+                  ;; A new connection, which takes the config dir.
+                  (tramp-cleanup-connection
+                   (tramp-dissect-file-name claude-code-tests--host) t t))
                 ,@body)
+       (when claude-code-tests--host
+         ;; And another, which takes an enclosing one back.
+         (tramp-cleanup-connection
+          (tramp-dissect-file-name claude-code-tests--host) t t))
        (delete-directory claude-code-config-dir t))))
 
 (defun claude-code-tests--write-session-file (pid content)
@@ -165,10 +185,12 @@ A refresh there watches no sessions/ directory."
   "Run BODY in a remote `default-directory' whose host also searches DIRS.
 The host is the `mock' method of `ert-x', a local shell sharing Emacs's file
 system.  The connection is dropped around BODY, since TRAMP reads
-`tramp-remote-path' once per connection.  Skips when the host is unreachable."
+`tramp-remote-path' once per connection.  Skips when the host is unreachable
+or is not Linux, as remote hosts are."
   (declare (indent 1))
   `(progn
-     (skip-unless (and ert-remote-temporary-file-directory
+     (skip-unless (and (eq system-type 'gnu/linux)
+                       ert-remote-temporary-file-directory
                        (equal (file-remote-p ert-remote-temporary-file-directory
                                              'method)
                               "mock")))
@@ -181,6 +203,23 @@ system.  The connection is dropped around BODY, since TRAMP reads
              ,@body)
          (tramp-cleanup-connection
           (tramp-dissect-file-name default-directory) t t)))))
+
+(defmacro claude-code-tests--deftest-remote (test &optional dirs)
+  "Define TEST-remote, which runs TEST's body on the mock host.
+The mock host also searches DIRS.  Instances there read no config dir until
+`claude-code-tests--with-config' gives them one, and the body runs in a local
+`default-directory', so the code learns the host only from the file names it
+is given."
+  (declare (indent 1))
+  `(ert-deftest ,(intern (format "%s-remote" test)) ()
+     ,(format "Run `%s' on a remote host." test)
+     (let ((tramp-remote-process-environment
+            (cons (concat "CLAUDE_CONFIG_DIR=" null-device)
+                  tramp-remote-process-environment)))
+       (claude-code-tests--on-mock-host ,dirs
+         (let ((claude-code-tests--host (file-remote-p default-directory))
+               (default-directory temporary-file-directory))
+           (funcall (ert-test-body (ert-get-test ',test))))))))
 
 (defmacro claude-code-tests--recording-ghostel (calls &rest body)
   "Run BODY with Ghostel paste/key stubbed to push onto CALLS.
@@ -597,20 +636,17 @@ They are in the order it shows them.  With ID, pick that session among them."
 (ert-deftest claude-code-test-resume-worktree-flag ()
   "Resuming passes `--worktree=NAME' only back to a worktree the session left.
 The checkout must still be where NAME puts it, or the flag would build a fresh
-one.  Picking the session in the session search resumes it the same way, on
-a remote host too."
-  (ert-with-temp-directory config
-    (let* ((claude-code-config-dir config)
-           (claude-code--transcript-cache (make-hash-table :test 'equal))
-           (tramp-remote-process-environment
-            (cons (concat "CLAUDE_CONFIG_DIR=" (directory-file-name config))
-                  tramp-remote-process-environment))
+one.  Picking the session in a view or the session search resumes it the same
+way."
+  (claude-code-tests--with-config
+    (let* ((claude-code--transcript-cache (make-hash-table :test 'equal))
            (root (file-truename (make-temp-file "cc-root" t)))
+           (project (concat claude-code-tests--host root))
            (id "77777777-7777-4777-8777-777777777777")
            (transcript (expand-file-name
                         (concat "projects/" (claude-code--encode-cwd root)
                                 "/" id ".jsonl")
-                        config))
+                        claude-code-config-dir))
            (json (lambda (s) (if s (format "\"%s\"" s) "null")))
            (bound (lambda (name path)
                     (format "{\"type\":\"worktree-state\",\"worktreeSession\":{\"worktreeName\":%s,\"worktreePath\":%s},\"sessionId\":\"%s\"}"
@@ -619,15 +655,15 @@ a remote host too."
                             id)))
            (left (format "{\"type\":\"worktree-state\",\"worktreeSession\":null,\"sessionId\":\"%s\"}"
                          id))
-           ;; RET on its row in a view of ROOT, dead or drawn alive for an
+           ;; RET on its row in a view of PROJECT, dead or drawn alive for an
            ;; instance that has since exited.
            (visit (lambda (stale)
                     (claude-code-tests--in-view
-                      (setq claude-code--project root)
+                      (setq claude-code--project project)
                       (let ((row (claude-code-tests--find-session
-                                  (claude-code-project-sessions root) id)))
+                                  (claude-code-project-sessions project) id)))
                         (setf (claude-code-session-alive-p row) stale)
-                        (claude-code--visit-session row root #'ignore))))))
+                        (claude-code--visit-session row project #'ignore))))))
       (unwind-protect
           (pcase-dolist
               (`(,label ,dir ,flag . ,lines)
@@ -660,20 +696,17 @@ a remote host too."
                 (insert (format "{\"type\":\"user\",\"cwd\":\"%s\"}\n" root))
                 (dolist (line lines) (insert line "\n")))
               (clrhash claude-code--transcript-cache)
-              (dolist (resume (list (lambda () (claude-code-resume root id))
+              (dolist (resume (list (lambda () (claude-code-resume project id))
                                     (lambda () (funcall visit nil))
                                     (lambda () (funcall visit t))
                                     (lambda ()
-                                      (claude-code-tests--search nil "" id))
-                                    (lambda ()
-                                      (claude-code-tests--on-mock-host nil
-                                        (claude-code-tests--search
-                                         (file-remote-p default-directory)
-                                         "" id)))))
+                                      (claude-code-tests--search
+                                       claude-code-tests--host "" id))))
                 (claude-code-tests--with-registry
                   (let ((execs '()))
                     (should (member id (mapcar #'claude-code-session-id
-                                               (claude-code-project-sessions root))))
+                                               (claude-code-project-sessions
+                                                project))))
                     (claude-code-tests--recording-launch execs
                       (funcall resume))
                     (let ((args (nth 1 (car execs))))
@@ -684,6 +717,8 @@ a remote host too."
                                                 (string-prefix-p "--worktree" arg))
                                               args)))))))))
         (delete-directory root t)))))
+
+(claude-code-tests--deftest-remote claude-code-test-resume-worktree-flag)
 
 (ert-deftest claude-code-test-remote-project-reads-its-host ()
   "A remote project is read with its host's config dir and process table."
