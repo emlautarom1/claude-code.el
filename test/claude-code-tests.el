@@ -181,13 +181,14 @@ A refresh there watches no sessions/ directory."
          (set-file-modes ,file #o700))
        ,@body)))
 
-(defmacro claude-code-tests--on-mock-host (dirs &rest body)
-  "Run BODY in a remote `default-directory' whose host also searches DIRS.
+(defmacro claude-code-tests--on-mock-host (&rest body)
+  "Run BODY in a remote `default-directory' on the mock host.
 The host is the `mock' method of `ert-x', a local shell sharing Emacs's file
-system.  The connection is dropped around BODY, since TRAMP reads
-`tramp-remote-path' once per connection.  Skips when the host is unreachable
+system, which after its own directories searches Emacs's default `exec-path'.
+The connection is dropped around BODY, since TRAMP reads its settings, such as
+`tramp-remote-path', once per connection.  Skips when the host is unreachable
 or is not Linux, as remote hosts are."
-  (declare (indent 1))
+  (declare (indent 0))
   `(progn
      (skip-unless (and (eq system-type 'gnu/linux)
                        ert-remote-temporary-file-directory
@@ -195,7 +196,9 @@ or is not Linux, as remote hosts are."
                                              'method)
                               "mock")))
      (let ((default-directory ert-remote-temporary-file-directory)
-           (tramp-remote-path (append ,dirs tramp-remote-path)))
+           ;; A test's binding of `exec-path' doesn't reach the host.
+           (tramp-remote-path (append tramp-remote-path
+                                      (default-toplevel-value 'exec-path))))
        (tramp-cleanup-connection (tramp-dissect-file-name default-directory) t t)
        (unwind-protect
            (progn
@@ -204,19 +207,17 @@ or is not Linux, as remote hosts are."
          (tramp-cleanup-connection
           (tramp-dissect-file-name default-directory) t t)))))
 
-(defmacro claude-code-tests--deftest-remote (test &optional dirs)
+(defmacro claude-code-tests--deftest-remote (test)
   "Define TEST-remote, which runs TEST's body on the mock host.
-The mock host also searches DIRS.  Instances there read no config dir until
-`claude-code-tests--with-config' gives them one, and the body runs in a local
-`default-directory', so the code learns the host only from the file names it
-is given."
-  (declare (indent 1))
+Instances there read no config dir until `claude-code-tests--with-config' gives
+them one, and the body runs in a local `default-directory', so the code learns
+the host only from the file names it is given."
   `(ert-deftest ,(intern (format "%s-remote" test)) ()
      ,(format "Run `%s' on a remote host." test)
      (let ((tramp-remote-process-environment
             (cons (concat "CLAUDE_CONFIG_DIR=" null-device)
                   tramp-remote-process-environment)))
-       (claude-code-tests--on-mock-host ,dirs
+       (claude-code-tests--on-mock-host
          (let ((claude-code-tests--host (file-remote-p default-directory))
                (default-directory temporary-file-directory))
            (funcall (ert-test-body (ert-get-test ',test))))))))
@@ -739,7 +740,7 @@ way."
           (cl-letf (((symbol-function 'list-system-processes)
                      (lambda ()
                        (if (file-remote-p default-directory) '(1 1002) '(1)))))
-            (claude-code-tests--on-mock-host nil
+            (claude-code-tests--on-mock-host
               (let* ((host (file-remote-p default-directory))
                      (default (concat host (expand-file-name ".claude" home)))
                      (base tramp-remote-process-environment)
@@ -829,8 +830,6 @@ worked last."
                        "projects/-test-home-proj--claude-worktrees-feat/33333333-3333-4333-8333-333333333333.jsonl"
                        config)))
             (claude-code-tests--on-mock-host
-                (and (eq program 'ripgrep)
-                     (list (file-name-directory (executable-find "rg"))))
               (let* ((host (file-remote-p default-directory))
                      ;; Asked from here, so only the code can name the host.
                      (default-directory temporary-file-directory)
@@ -1161,7 +1160,7 @@ announcement.  Copying its session id, which the user asks for, reads the host."
       (let ((tramp-remote-process-environment
              (cons (concat "CLAUDE_CONFIG_DIR=" claude-code-config-dir)
                    tramp-remote-process-environment)))
-        (claude-code-tests--on-mock-host nil
+        (claude-code-tests--on-mock-host
           (let* ((host (file-remote-p default-directory))
                  (root (concat host "/test-home/proj"))
                  (id "33333333-3333-4333-8333-333333333333")
@@ -1396,7 +1395,7 @@ that fails to start leaves nothing behind."
                                          "/cc/remote")))
         (let ((tramp-remote-process-environment
                (cons entry tramp-remote-process-environment)))
-          (claude-code-tests--on-mock-host nil
+          (claude-code-tests--on-mock-host
             (claude-code-spawn default-directory)
             (should (equal (child-env "CLAUDE_CONFIG_DIR") value))))))))
 
@@ -1427,7 +1426,7 @@ that fails to start leaves nothing behind."
              (cons (concat "HOME=" (directory-file-name dir))
                    tramp-remote-process-environment)))
         (let ((exec-path (list dir)))
-          (claude-code-tests--on-mock-host nil
+          (claude-code-tests--on-mock-host
             (should-error (resolve "claude-code-tests-cli") :type 'user-error)
             ;; TRAMP appends `default-directory' to the host's search path, and
             ;; a project's own executable is not the CLI.
@@ -1437,9 +1436,10 @@ that fails to start leaves nothing behind."
             (should (equal (resolve "~/claude-code-tests-cli") cli))
             (should-error (resolve "~/claude-code-tests-none") :type 'user-error)))
         (let ((exec-path '())
+              (tramp-remote-path (cons dir tramp-remote-path))
               (claude-code-cli "claude-code-tests-cli")
               (execs '()))
-          (claude-code-tests--on-mock-host (list dir)
+          (claude-code-tests--on-mock-host
             (should (equal (resolve "claude-code-tests-cli") cli))
             (let ((root default-directory)
                   ;; The caller's own directory is local: only the root may
@@ -2186,7 +2186,7 @@ CALLS lists every callback call in order, as (text TEXT) or (error MESSAGE)."
         (let ((tramp-remote-process-environment
                (append (list "XDG_CACHE_HOME=" (concat "HOME=" root))
                        tramp-remote-process-environment)))
-          (claude-code-tests--on-mock-host nil
+          (claude-code-tests--on-mock-host
             (let* ((host (file-remote-p default-directory))
                    (file (claude-code-session-transcript session))
                    (remote (claude-code-session--create
