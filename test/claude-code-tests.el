@@ -153,6 +153,25 @@ A refresh there watches no sessions/ directory."
       (sleep-for 0.1))
     (funcall pred)))
 
+(defmacro claude-code-tests--holding-timers (run &rest body)
+  "Run BODY with every timer it starts held until RUN runs it.
+RUN names a function of no arguments, bound over BODY, that runs the timers
+held and not cancelled, oldest first, and returns how many it ran."
+  (declare (indent 1))
+  (let ((held (gensym "held")))
+    `(let ((,held '()))
+       (cl-letf (((symbol-function 'run-at-time)
+                  (lambda (_secs _repeat fn &rest args)
+                    (car (push (lambda () (apply fn args)) ,held))))
+                 ((symbol-function 'cancel-timer)
+                  (lambda (timer) (setq ,held (delq timer ,held)))))
+         (cl-flet ((,run ()
+                     (let ((due (reverse ,held)))
+                       (setq ,held '())
+                       (mapc #'funcall due)
+                       (length due))))
+           ,@body)))))
+
 (defun claude-code-tests--proc-strings (pid file)
   "Return the NUL-separated strings of `/proc/PID/FILE', or nil if unreadable."
   (let ((path (format "/proc/%d/%s" pid file)))
@@ -1985,8 +2004,10 @@ CALLS lists every callback call in order, as (text TEXT) or (error MESSAGE)."
     (claude-code-tests--await (lambda () (not (process-live-p proc))) 5)
     (cons (reverse calls) proc)))
 
-(defconst claude-code-tests--record-pid "echo $$ > \"$0.pid\"\n"
-  "A fake CLI's line recording its PID for `claude-code-tests--cli-gone-p'.")
+(defconst claude-code-tests--record-pid
+  "echo $$ > \"$0.tmp\"; mv \"$0.tmp\" \"$0.pid\"\n"
+  "A fake CLI's line recording its PID for `claude-code-tests--cli-gone-p'.
+The file appears with the PID already in it.")
 
 (defun claude-code-tests--cli-gone-p (cli)
   "Return non-nil once the fake CLI that recorded its PID beside CLI has ended."
@@ -2131,40 +2152,42 @@ CALLS lists every callback call in order, as (text TEXT) or (error MESSAGE)."
 (ert-deftest claude-code-test-export-always-ends-its-cli ()
   "An export hears only its first outcome, and its CLI ends however it settles."
   (let ((answer (concat "printf '%s\\n' '" claude-code-tests--export-answer "'\n")))
-    (pcase-dolist (`(,script ,timeout ,cancel ,heard)
+    (pcase-dolist (`(,script ,cancel ,heard)
                    `(;; Never answers.
                      (,(concat "read -r r\n" claude-code-tests--record-pid
                                "exec sleep 100\n")
-                      0.5 nil (error))
+                      nil (error))
                      ;; Answers, then outlives its closed input.
-                     (,(concat "read -r r\n" answer
+                     (,(concat "read -r r\n" answer "cat >/dev/null\n"
                                claude-code-tests--record-pid "exec sleep 100\n")
-                      0.5 nil (text))
+                      nil (text))
                      ;; Cancelled before it answers.
                      (,(concat "read -r r\n" claude-code-tests--record-pid
-                               "sleep 0.3\n" answer "exec sleep 100\n")
-                      30 t ())))
+                               "sleep 5\n" answer "exec sleep 100\n")
+                      t ())))
       (claude-code-tests--with-fake-cli (session root _log) script
-        (let* ((claude-code--export-timeout timeout)
-               (calls '())
-               (proc (claude-code-export-transcript
-                      session root
-                      (lambda (_) (push 'text calls))
-                      (lambda (_) (push 'error calls)))))
-          (when cancel
+        (claude-code-tests--holding-timers run-timers
+          (let* ((calls '())
+                 (proc (claude-code-export-transcript
+                        session root
+                        (lambda (_) (push 'text calls))
+                        (lambda (_) (push 'error calls)))))
             (should (claude-code-tests--await
                      (lambda () (file-exists-p (concat claude-code-cli ".pid")))
                      5))
-            (claude-code--export-cancel proc))
-          (should (claude-code-tests--await
-                   (lambda () (not (process-live-p proc))) 5))
-          ;; Room for an outcome heard after the first.
-          (claude-code-tests--await
-           (lambda () (> (length calls) (length heard))) 0.3)
-          (should (equal calls heard))
-          (should (eq (process-status proc) 'signal))
-          (should-not (claude-code-tests--export-processes))
-          (should (claude-code-tests--cli-gone-p claude-code-cli)))))))
+            (if cancel
+                (claude-code--export-cancel proc)
+              ;; The export times out.
+              (run-timers))
+            (should (claude-code-tests--await
+                     (lambda () (not (process-live-p proc))) 5))
+            ;; Room for an outcome heard after the first.
+            (claude-code-tests--await
+             (lambda () (> (length calls) (length heard))) 0.3)
+            (should (equal calls heard))
+            (should (eq (process-status proc) 'signal))
+            (should-not (claude-code-tests--export-processes))
+            (should (claude-code-tests--cli-gone-p claude-code-cli))))))))
 
 (ert-deftest claude-code-test-export-transcript-on-a-remote-host ()
   "A remote session exports on its host, over a pipe, with a config dir there."
@@ -2212,25 +2235,6 @@ CALLS lists every callback call in order, as (text TEXT) or (error MESSAGE)."
                   (should (member (concat "--resume=" file) argv))
                   (should (member "--no-session-persistence" argv)))))))))))
 ;;;; Notifications
-
-(defmacro claude-code-tests--holding-timers (run &rest body)
-  "Run BODY with every timer it starts held until RUN runs it.
-RUN names a function of no arguments, bound over BODY, that runs the timers
-held and not cancelled, oldest first, and returns how many it ran."
-  (declare (indent 1))
-  (let ((held (gensym "held")))
-    `(let ((,held '()))
-       (cl-letf (((symbol-function 'run-at-time)
-                  (lambda (_secs _repeat fn &rest args)
-                    (car (push (lambda () (apply fn args)) ,held))))
-                 ((symbol-function 'cancel-timer)
-                  (lambda (timer) (setq ,held (delq timer ,held)))))
-         (cl-flet ((,run ()
-                     (let ((due (reverse ,held)))
-                       (setq ,held '())
-                       (mapc #'funcall due)
-                       (length due))))
-           ,@body)))))
 
 (defun claude-code-tests--report (buffer state &rest props)
   "Report root STATE with PROPS to BUFFER's terminal, as Ghostel does.
