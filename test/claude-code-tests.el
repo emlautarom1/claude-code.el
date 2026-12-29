@@ -740,7 +740,7 @@ way."
 
 (claude-code-tests--deftest-remote claude-code-test-resume-worktree-flag)
 
-(ert-deftest claude-code-test-remote-project-reads-its-host ()
+(ert-deftest claude-code-test-project-reads-its-host-remote ()
   "A remote project is read with its host's config dir and process table."
   (let ((asked 0))
     ;; A host that cannot be asked is an error, and is asked again next time.
@@ -1174,7 +1174,7 @@ deleted."
               (should-not (file-exists-p
                            (claude-code-session-transcript abandoned))))))))))
 
-(ert-deftest claude-code-test-remote-instance-answers-hooks-from-the-last-query ()
+(ert-deftest claude-code-test-instance-answers-hooks-from-the-last-query-remote ()
   "What hooks ask of a remote instance comes from the last query, not its host.
 The status that query read is as stale, so a `shell' one holds back no
 announcement.  Copying its session id, which the user asks for, reads the host."
@@ -1409,9 +1409,13 @@ that fails to start leaves nothing behind."
       (let ((claude-code-config-dir "~/cc-config"))
         (claude-code-spawn "/r")
         (should (equal (child-env "CLAUDE_CONFIG_DIR")
-                       (expand-file-name "~/cc-config")))))
-    ;; A remote instance gets its host's own value, unset included.  Emacs's
-    ;; own variable is left alone: TRAMP hands a binding of it to the host.
+                       (expand-file-name "~/cc-config")))))))
+
+(ert-deftest claude-code-test-launch-hands-over-the-config-env-remote ()
+  "A remote instance gets its host's own `CLAUDE_CONFIG_DIR', unset included."
+  (claude-code-tests--with-child-env child-env
+    ;; Emacs's own variable is left alone: TRAMP hands a binding of it to the
+    ;; host.
     (let ((claude-code-config-dir "/cc/local"))
       (pcase-dolist (`(,entry ,value) '(("CLAUDE_CONFIG_DIR" nil)
                                         ("CLAUDE_CONFIG_DIR=/cc/remote"
@@ -1422,7 +1426,7 @@ that fails to start leaves nothing behind."
             (claude-code-spawn default-directory)
             (should (equal (child-env "CLAUDE_CONFIG_DIR") value))))))))
 
-(ert-deftest claude-code-test-resolve-executable-here ()
+(ert-deftest claude-code-test-resolve-executable ()
   "On this machine a bare name is found on `exec-path', a file name as a file."
   (claude-code-tests--with-executable dir "claude-code-tests-cli"
     (cl-flet ((resolve (name) (claude-code--resolve-executable name)))
@@ -1438,7 +1442,7 @@ that fails to start leaves nothing behind."
                              "/claude-code-tests/cli"))
             (should-error (resolve missing) :type 'user-error)))))))
 
-(ert-deftest claude-code-test-resolve-executable-on-the-host ()
+(ert-deftest claude-code-test-resolve-executable-remote ()
   "A remote project runs the CLI its host has, by the host's path and files."
   (claude-code-tests--with-executable dir "claude-code-tests-cli"
     (cl-flet ((resolve (name) (claude-code--resolve-executable name)))
@@ -2189,7 +2193,7 @@ The file appears with the PID already in it.")
             (should-not (claude-code-tests--export-processes))
             (should (claude-code-tests--cli-gone-p claude-code-cli))))))))
 
-(ert-deftest claude-code-test-export-transcript-on-a-remote-host ()
+(ert-deftest claude-code-test-export-transcript-remote ()
   "A remote session exports on its host, over a pipe, with a config dir there."
   (dolist (direct '(nil t))
     (let ((connection-local-profile-alist
