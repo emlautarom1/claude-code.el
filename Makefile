@@ -21,10 +21,11 @@ compile:
 test:
 	$(EMACS) -Q --batch $(ERT_LOAD) -f ert-run-tests-batch-and-exit
 
-## Run the live integration test: spawns a real `claude' via Ghostel.
-## Needs the Ghostel native module and a logged-in CLI; not run by `test'/CI.
-## The test strips Claude's nesting env vars itself, so this works even when
-## invoked from inside a Claude Code session.
+## Run the live integration tests: a real `claude' via Ghostel, and real file
+## watches.  Needs the Ghostel native module and a logged-in CLI; not run by
+## `test'/CI.
+## The tests strip Claude's nesting env vars themselves, so this works even
+## when invoked from inside a Claude Code session.
 integration:
 	CLAUDE_CODE_INTEGRATION=1 $(EMACS) --batch --eval '(package-initialize)' $(ERT_LOAD) \
 	  --eval '(ert-run-tests-batch-and-exit "integration")'

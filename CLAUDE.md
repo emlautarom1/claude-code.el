@@ -20,7 +20,7 @@ Emacs orchestration tool for the Claude Code CLI. `DESIGN.md` holds the concepts
 - Drive public operations and assert single facts (a flag, a key, a stable substring), never whole argument lists, fixture counts, private state or stubbed private helpers.
 - Cover a use case that spans several features with one scenario or integration test rather than many unit tests. Extend existing tests and reuse the test helpers before writing new ones.
 - Tests are hermetic: real (redacted) fixtures, the fake CLI and TRAMP's mock host; no real file watches, network or config dir.
-- `make integration` runs the live tests against a real `claude` (needs Ghostel's native module and a logged-in CLI).
+- `make integration` runs the live tests, which use the real CLIs, file system and third-party dependencies.
 
 ## Docs
 

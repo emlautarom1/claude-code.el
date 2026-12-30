@@ -101,4 +101,4 @@ make test      # run the ERT suite
 make lint      # checkdoc
 ```
 
-`make test` runs against fixtures and never launches `claude`. `make integration` runs the real spawn and kill lifecycle; it needs Ghostel's native module and a logged-in CLI.
+`make test` runs against fixtures and never launches `claude`. `make integration` runs the live tests, which use the real CLIs, file system and third-party dependencies.

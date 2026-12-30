@@ -245,16 +245,43 @@ ROOT is a normalised project root."
 
 (defun claude-code--watch-sessions-dir (callback)
   "Watch this machine's sessions/, calling CALLBACK with a PID on each change.
-Return the watch descriptor, or nil while there is no sessions/ yet."
-  (let ((dir (claude-code--sessions-dir)))
+Return the watch descriptor, or nil while there is no sessions/ yet.  Removing
+it removes the watches on the files there too."
+  (let ((dir (claude-code--sessions-dir))
+        (files (make-hash-table :test 'equal)))
     (when (file-directory-p dir)
-      (file-notify-add-watch
-       dir '(change)
-       (lambda (event)
-         (let ((name (file-name-nondirectory (nth 2 event))))
-           (when (and (memq (nth 1 event) '(created changed deleted))
-                      (string-match-p claude-code--session-file-re name))
-             (funcall callback (string-to-number (file-name-base name))))))))))
+      (cl-labels ((report (file)
+                    (funcall callback (string-to-number (file-name-base file))))
+                  (watch-file (file)
+                    ;; Claude rewrites its file in place, which a watch on the
+                    ;; directory misses under some backends, kqueue among them.
+                    (unless (file-notify-valid-p (gethash file files))
+                      (when-let* ((watch (ignore-error file-error
+                                           (file-notify-add-watch
+                                            file '(change)
+                                            (lambda (event)
+                                              (when (eq (nth 1 event) 'changed)
+                                                (report file)))))))
+                        (puthash file watch files)))))
+        (prog1 (file-notify-add-watch
+                dir '(change)
+                (lambda (event)
+                  (pcase-let ((`(,_ ,action ,file) event))
+                    (pcase action
+                      ('stopped (maphash (lambda (_ watch)
+                                           (file-notify-rm-watch watch))
+                                         files))
+                      ((or 'created 'deleted)
+                       (when (string-match-p claude-code--session-file-re
+                                             (file-name-nondirectory file))
+                         (if (eq action 'created)
+                             (watch-file file)
+                           ;; Its watch ends with it, and under kqueue its
+                           ;; descriptor may already be another watch's.
+                           (remhash file files))
+                         (report file)))))))
+          (mapc #'watch-file
+                (directory-files dir t claude-code--session-file-re)))))))
 
 (defun claude-code--pid-info (pid &optional host)
   "Return what sessions/ says of the `claude' process PID on HOST, or nil."

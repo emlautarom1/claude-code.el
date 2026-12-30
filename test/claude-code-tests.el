@@ -149,8 +149,8 @@ A refresh there watches no sessions/ directory."
   "Pump events until PRED is non-nil or TIMEOUT seconds elapse; return PRED."
   (let ((deadline (+ (float-time) timeout)))
     (while (and (not (funcall pred)) (< (float-time) deadline))
-      (accept-process-output nil 0.2)
-      (sleep-for 0.1))
+      ;; Batch Emacs delivers file notifications only while reading an event.
+      (read-event nil nil 0.1))
     (funcall pred)))
 
 (defmacro claude-code-tests--holding-timers (run &rest body)
@@ -2731,7 +2731,7 @@ sessions opens once."
               (claude-code-sessions-browse-pr)
               (should (equal opened (list pr))))))))))
 
-;;;; Integration (real Ghostel + real `claude')
+;;;; Integration (real CLIs, file system and third-party dependencies)
 ;;
 ;; Skipped unless CLAUDE_CODE_INTEGRATION is set, as `make integration' does.
 
@@ -2917,6 +2917,42 @@ leaves behind a session with a transcript."
               (delete-file (concat base ".jsonl")))
             (when (file-directory-p base)
               (delete-directory base t))))))))
+
+(ert-deftest claude-code-test-integration-sessions-files-are-watched ()
+  "A sessions/ file changing reaches Emacs as its PID.
+That is a file rewritten in place, as Claude writes it, created or deleted.
+The watch on the directory, once removed, takes the watches on its files with
+it."
+  (skip-unless (getenv "CLAUDE_CODE_INTEGRATION"))
+  (claude-code-tests--with-config
+    (let ((reported '())
+          ;; Claude writes no lock file, which would change the directory.
+          (create-lockfiles nil)
+          watch)
+      (cl-labels ((file (pid)
+                    (expand-file-name (format "%d.json" pid)
+                                      (claude-code--sessions-dir)))
+                  (write (pid)
+                    (claude-code-tests--write-session-file pid "{}"))
+                  (heard (pid change &optional timeout)
+                    (setq reported '())
+                    (funcall change)
+                    (claude-code-tests--await (lambda () (memql pid reported))
+                                              (or timeout 5))))
+        (write 100)
+        (unwind-protect
+            (progn
+              (setq watch (claude-code--watch-sessions-dir
+                           (lambda (pid) (push pid reported))))
+              (should (heard 100 (lambda () (write 100))))
+              (should (heard 200 (lambda () (write 200))))
+              (should (heard 200 (lambda () (write 200))))
+              (should (heard 200 (lambda () (delete-file (file 200)))))
+              (file-notify-rm-watch watch)
+              (should-not (heard 100 (lambda () (write 100)) 1)))
+          (file-notify-rm-watch watch)
+          ;; The watches on its files go once its `stopped' event is read.
+          (claude-code-tests--await #'ignore 0.1))))))
 
 (provide 'claude-code-tests)
 ;;; claude-code-tests.el ends here
