@@ -438,25 +438,27 @@ holding each one precedes the end in this order, so the newest
 (defconst claude-code--section-end "claude-code-section-end"
   "A line no transcript holds, ending a part of a load command's output.")
 
+(defun claude-code--search-program (flags &optional rg-flags)
+  "Return the command running the host's `xref-search-program' with grep's FLAGS.
+Ripgrep gets RG-FLAGS instead, when given."
+  (require 'xref)
+  (if (eq (with-connection-local-variables xref-search-program) 'ripgrep)
+      ;; A remote command writes to a pty, where rg would number lines and
+      ;; color them.
+      (concat "rg --no-config --no-heading --no-line-number --color=never "
+              (or rg-flags flags))
+    (concat "grep --color=never " flags)))
+
 (defun claude-code--text-command ()
   "Return the command printing FILE:MATCH for each prompt and reply in FILEs.
 FILEs are its positional parameters.  A match is a user message or queued
-prompt a person typed, up to its origin, or a reply's text.  The search
-program is the host's `xref-search-program'."
-  (require 'xref)
-  (let* ((rg (eq (with-connection-local-variables xref-search-program)
-                 'ripgrep))
-         (text "\"([^\"\\\\]|\\\\.)*\""))
+prompt a person typed, up to its origin, or a reply's text."
+  (let ((text "\"([^\"\\\\]|\\\\.)*\""))
     ;; GNU grep matches bytes faster than characters, and the pattern's
     ;; quotes and braces never fall inside a multibyte character.
     (concat "LC_ALL=C "
-            (shell-quote-argument
-             (claude-code--resolve-executable (if rg "rg" "grep")))
-            (if rg
-                ;; A remote command writes to a pty, where rg would number
-                ;; lines and color them.
-                " --no-config --no-heading --no-line-number --color=never -Ho -e "
-              " --color=never -HoE -e ")
+            (claude-code--search-program "-HoE" "-Ho")
+            " -e "
             (shell-quote-argument
              (concat "(\"role\":\"user\",\"content\":(\\[\\{\"type\":\"text\",\"text\":)?"
                      "|\"type\":\"queued_command\",\"prompt\":)"
@@ -472,7 +474,8 @@ of `claude-code--far-records', in its order.  The output ends with
 `claude-code--section-end', which a failing awk leaves out."
   ;; Single-quoted: `shell-quote-argument' would double its length, and TRAMP
   ;; stalls on a command line past about 4 KB.
-  (format "grep --color=never -HF %s -- \"$@\" | awk '%s'"
+  (format "%s %s -- \"$@\" | awk '%s'"
+          (claude-code--search-program "-HF")
           (mapconcat (lambda (literal) (format "-e '%s'" literal))
                      claude-code--far-records " ")
           (concat "{ f = substr($0, 1, index($0, \":\") - 1)"

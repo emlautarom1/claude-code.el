@@ -416,9 +416,14 @@ config dir is a scratch one, and the transcript cache starts empty."
   (claude-code-tests--with-registry
     (car (claude-code-project-sessions "/test-home/proj"))))
 
+(defun claude-code-tests--search-programs ()
+  "Return the values of `xref-search-program' this machine can run."
+  (if (executable-find "rg") '(grep ripgrep) '(grep)))
+
 (ert-deftest claude-code-test-transcript-fields ()
   "A transcript field is the newest top-level value its line type sets.
-That holds however far from the transcript's end the value lies."
+That holds however far from the transcript's end the value lies, and whichever
+search program the host uses."
   (let ((mtime 1800000000)
         ;; Longer than what is read of a transcript's end.
         (filler (format "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"%s\"}}"
@@ -469,13 +474,16 @@ That holds however far from the transcript's end the value lies."
             ,pr-2 ,pr-1)
            ("never linked to a pull request" :pr nil ,ai-title)))
       (ert-info (label :prefix "Row: ")
-        (claude-code-tests--with-transcript _file lines mtime
-          (should (funcall (if (eq field :last-active) #'time-equal-p #'equal)
-                           (cl-struct-slot-value
-                            'claude-code-session
-                            (intern (substring (symbol-name field) 1))
-                            (claude-code-tests--transcript-session))
-                           expected)))))
+        (dolist (program (claude-code-tests--search-programs))
+          (ert-info ((symbol-name program) :prefix "Program: ")
+            (let ((xref-search-program program))
+              (claude-code-tests--with-transcript _file lines mtime
+                (should (funcall (if (eq field :last-active) #'time-equal-p #'equal)
+                                 (cl-struct-slot-value
+                                  'claude-code-session
+                                  (intern (substring (symbol-name field) 1))
+                                  (claude-code-tests--transcript-session))
+                                 expected))))))))
     ;; A transcript changed on disk since it was read is read again.
     (claude-code-tests--with-transcript file (list ai-title) mtime
       (should (equal (claude-code-session-title
@@ -840,7 +848,7 @@ worked last."
           (feat (expand-file-name
                  "projects/-test-home-proj--claude-worktrees-feat/33333333-3333-4333-8333-333333333333.jsonl"
                  claude-code-config-dir)))
-      (dolist (program (if (executable-find "rg") '(grep ripgrep) '(grep)))
+      (dolist (program (claude-code-tests--search-programs))
         (ert-info ((symbol-name program) :prefix "Program: ")
           ;; Fresh fixtures: the last program edited them.
           (delete-directory claude-code-config-dir t)
