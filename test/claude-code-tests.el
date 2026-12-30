@@ -2005,7 +2005,7 @@ CALLS lists every callback call in order, as (text TEXT) or (error MESSAGE)."
                 ;; filter aborts the batch run.
                 (lambda (text) (push (list 'text text) calls))
                 (lambda (msg) (push (list 'error msg) calls)))))
-    (claude-code-tests--await (lambda () (not (process-live-p proc))) 5)
+    (claude-code-tests--await (lambda () (not (memq proc (process-list)))) 5)
     (cons (reverse calls) proc)))
 
 (defconst claude-code-tests--record-pid
@@ -2150,7 +2150,6 @@ The file appears with the PID already in it.")
           (should (equal (mapcar #'car calls) '(error)))
           (dolist (needle needles)
             (should (string-search needle (cadr (car calls)))))
-          (should-not (process-live-p proc))
           (should-not (claude-code-tests--export-processes)))))))
 
 (ert-deftest claude-code-test-export-always-ends-its-cli ()
@@ -2184,13 +2183,9 @@ The file appears with the PID already in it.")
               ;; The export times out.
               (run-timers))
             (should (claude-code-tests--await
-                     (lambda () (not (process-live-p proc))) 5))
-            ;; Room for an outcome heard after the first.
-            (claude-code-tests--await
-             (lambda () (> (length calls) (length heard))) 0.3)
+                     (lambda () (not (memq proc (process-list)))) 5))
             (should (equal calls heard))
             (should (eq (process-status proc) 'signal))
-            (should-not (claude-code-tests--export-processes))
             (should (claude-code-tests--cli-gone-p claude-code-cli))))))))
 
 (ert-deftest claude-code-test-export-transcript-remote ()

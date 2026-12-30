@@ -617,7 +617,7 @@ the bridge started.  Once Emacs is gone it exits silently on the next message."
                                                  "tools/list" 7))
                                 "\n"))
                 (should (claude-code-tests--await
-                         (lambda () (not (process-live-p bridge))) 10))
+                         (lambda () (not (memq bridge (process-list)))) 10))
                 (should (= (process-exit-status bridge) 1))
                 (should (= (length (claude-code-mcp-tests--bridge-lines bridge))
                            lines))))
