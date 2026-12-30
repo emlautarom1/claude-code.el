@@ -1651,7 +1651,12 @@ wide and without MCP tool calls."
 (defvar notifications-interface)
 (defvar notifications-close-notification-method)
 
-(defcustom claude-code-notify-function #'claude-code-notify-desktop
+(declare-function ns-do-applescript "nsfns.m" (script))
+
+(defcustom claude-code-notify-function
+  (if (eq system-type 'darwin)
+      #'claude-code-notify-macos
+    #'claude-code-notify-desktop)
   "Function announcing that an instance wants the user's attention, or nil.
 Called with the instance's `claude-code-session' and the message to show."
   :type '(choice (const :tag "Disabled" nil) function))
@@ -1946,6 +1951,16 @@ When several do, the one left most recently."
             (push posted claude-code--posted)
             (add-hook 'kill-buffer-hook #'claude-code--close-posted nil t))
         (claude-code--close-notification posted)))))
+
+(defun claude-code-notify-macos (session body)
+  "Post BODY as a macOS notification about SESSION; a click raises Emacs."
+  (cl-flet ((literal (string)
+              (format "\"%s\"" (replace-regexp-in-string
+                                "[\\\"]" "\\\\\\&" string))))
+    (ns-do-applescript
+     (format "display notification %s with title %s"
+             (literal body)
+             (literal (claude-code--session-display-name session))))))
 
 
 ;;;; View

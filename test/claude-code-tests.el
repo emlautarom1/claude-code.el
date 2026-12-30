@@ -2444,6 +2444,18 @@ process, and the focus watch it installs is unwound."
                       (let ((up (post other (lambda () (kill-buffer other)))))
                         (should (equal closed (list up)))))))))))))))
 
+(ert-deftest claude-code-test-notify-macos-shows-the-text-as-is ()
+  "A macOS notification shows the message and its session's title as they are."
+  (let (script)
+    (cl-letf (((symbol-function 'ns-do-applescript)
+               (lambda (text) (setq script text))))
+      (claude-code-notify-macos
+       (claude-code-session--create :id "id" :title "Clean C:\\tmp")
+       "Allow \"make\"?")
+      ;; As AppleScript string literals.
+      (should (string-search "notification \"Allow \\\"make\\\"?\"" script))
+      (should (string-search "title \"Clean C:\\\\tmp\"" script)))))
+
 (ert-deftest claude-code-test-announcement-carries-the-session-the-instance-runs ()
   "An announcement hands over the session its instance runs when it is made."
   (claude-code-tests--with-fixtures
