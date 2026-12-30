@@ -6,12 +6,12 @@ Status: early. A personal package with no backwards-compatibility guarantees.
 
 ## Requirements
 
-- Emacs 30.1+
+- Emacs 30.1+ on Linux or macOS
 - [Ghostel](https://github.com/dakra/ghostel)
 - On each host with sessions: the `claude` CLI, `sh`, coreutils, `grep` and `awk`
 - Remote hosts run Linux and are reached by TRAMP over SSH
 - For the MCP server: a running Emacs server, and `sh`, `base64` and `emacsclient` on the `PATH` of each `claude` that uses it
-- For desktop notifications: Emacs built with D-Bus, and a notification daemon. On GNOME, a click shows the instance without giving Emacs keyboard focus, so click once more before typing.
+- For desktop notifications: on Linux, Emacs built with D-Bus and a notification daemon; on macOS, a graphical Emacs built with NS. On GNOME, a click shows the instance without giving Emacs keyboard focus, so click once more before typing.
 
 ripgrep is optional and reads sessions faster: set `xref-search-program` to `ripgrep` and install it on each host with sessions.
 
@@ -69,7 +69,7 @@ An instance buffer's `default-directory` follows the directory Claude works in, 
 
 While Claude works or waits on you, killing its buffer or exiting Emacs asks for confirmation.
 
-An instance that finishes a turn, waits on you or fails raises a desktop notification, unless it is on screen in a focused frame. Clicking it goes to the instance, and it closes once you see the instance or deal with what it announced. While a local instance runs a background shell task, such as a dev server, its finished turns raise no notification.
+An instance that finishes a turn, waits on you or fails raises a desktop notification, unless it is on screen in a focused frame. Clicking the notification jumps to Emacs. While a local instance runs a background shell task, such as a dev server, its finished turns raise no notification.
 
 ## Options
 
