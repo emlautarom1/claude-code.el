@@ -48,7 +48,7 @@ Put `claude-code.el` and `claude-code-mcp.el` on your `load-path` and `(require 
 | `W` | open the pull requests of the marked sessions, or of the one at point |
 | `m` / `u` | mark / unmark |
 | `G` | group by liveness or by status |
-| `(` | hide or show the CPU%, Mem, Id and Active columns |
+| `(` | hide or show every column but Status and Name |
 | `g` | refresh |
 | `?` | list every key |
 

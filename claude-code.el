@@ -2748,7 +2748,7 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
   "("   #'claude-code-sessions-hide-details-mode)
 
 (define-minor-mode claude-code-sessions-hide-details-mode
-  "Hide the CPU%, Mem, Id and Active columns of a sessions view."
+  "Hide every column of a sessions view but Status and Name."
   :group 'claude-code
   :interactive (claude-code-sessions-mode)
   (unless (derived-mode-p 'claude-code-sessions-mode)
@@ -2765,7 +2765,7 @@ In a sessions view, copy the ids of the marked sessions, or of the one at point.
    (seq-remove
     (lambda (column)
       (and claude-code-sessions-hide-details-mode
-           (member (car column) '("CPU%" "Mem" "Id" "Active"))))
+           (not (member (car column) '("Status" "Name")))))
     (list (list "Status" 10 #'claude-code--status-less-p)
           (list "CPU%" 6 (claude-code--num-sorter #'car) :right-align t)
           (list "Mem" 8 (claude-code--num-sorter #'cdr) :right-align t)
